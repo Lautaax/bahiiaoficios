@@ -17,7 +17,7 @@ export default defineConfig(({mode}) => {
           enabled: false,
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024, // 6MB
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024, // 10MB
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,jpg,jpeg}'],
           runtimeCaching: [
             {

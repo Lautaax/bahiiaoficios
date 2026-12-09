@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { collection, addDoc, getDocs, query, where, deleteDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, getDocs, query, where, deleteDoc, doc, getDoc, setDoc, increment } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 
 export interface SavedPresupuestoItem {
@@ -42,6 +42,152 @@ export interface SavedPresupuesto {
 }
 
 const LOCAL_STORAGE_KEY = 'bahia_oficios_presupuestos_history';
+const LOCAL_USER_COUNT_KEY = 'bahia_oficios_presupuestos_user_count';
+const LOCAL_GLOBAL_COUNT_KEY = 'bahia_oficios_presupuestos_global_count';
+
+export interface PresupuestosCountSummary {
+  userCount: number;
+  globalCount: number;
+}
+
+/**
+ * Lee el contador persistente de presupuestos realizados (usuario + plataforma)
+ */
+export function getLocalPresupuestosCount(): PresupuestosCountSummary {
+  let historyLen = 0;
+  let storedUserCount = 0;
+  let storedGlobalCount = 0;
+
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) historyLen = parsed.length;
+    }
+    storedUserCount = parseInt(localStorage.getItem(LOCAL_USER_COUNT_KEY) || '0', 10) || 0;
+    storedGlobalCount = parseInt(localStorage.getItem(LOCAL_GLOBAL_COUNT_KEY) || '0', 10) || 0;
+  } catch {
+    // ignore storage errors
+  }
+
+  const userCount = Math.max(storedUserCount, historyLen);
+  const globalCount = Math.max(storedGlobalCount, userCount);
+  return { userCount, globalCount };
+}
+
+/**
+ * Obtiene la cantidad total de presupuestos realizados combinando localStorage y Firestore
+ */
+export async function getPresupuestosCount(userId?: string): Promise<PresupuestosCountSummary> {
+  const local = getLocalPresupuestosCount();
+  let userCount = local.userCount;
+  let globalCount = local.globalCount;
+
+  const currentUid = userId || auth.currentUser?.uid;
+
+  if (db) {
+    if (currentUid) {
+      try {
+        const userSnap = await getDoc(doc(db, 'usuarios', currentUid));
+        if (userSnap.exists()) {
+          const uData = userSnap.data() as any;
+          const remoteUserCount = Math.max(
+            Number(uData?.presupuestosRealizados || 0),
+            Number(uData?.profesionalInfo?.presupuestosRealizados || 0)
+          );
+          if (remoteUserCount > userCount) {
+            userCount = remoteUserCount;
+            try {
+              localStorage.setItem(LOCAL_USER_COUNT_KEY, String(userCount));
+            } catch { /* ignore */ }
+          }
+        }
+      } catch {
+        // Fallback to local count
+      }
+    }
+
+    try {
+      const statsSnap = await getDoc(doc(db, 'siteStats', 'presupuestos'));
+      if (statsSnap.exists()) {
+        const remoteGlobal = Number(statsSnap.data()?.total || 0);
+        if (remoteGlobal > globalCount) {
+          globalCount = remoteGlobal;
+          try {
+            localStorage.setItem(LOCAL_GLOBAL_COUNT_KEY, String(globalCount));
+          } catch { /* ignore */ }
+        }
+      }
+    } catch {
+      // Fallback to local count
+    }
+  }
+
+  globalCount = Math.max(globalCount, userCount);
+  return { userCount, globalCount };
+}
+
+/**
+ * Incrementa y persiste la cantidad de presupuestos realizados (local + Firestore)
+ */
+export async function incrementPresupuestosCounter(
+  userId?: string,
+  isProfessional = false
+): Promise<PresupuestosCountSummary> {
+  const current = getLocalPresupuestosCount();
+  const nextUserCount = current.userCount + 1;
+  const nextGlobalCount = Math.max(current.globalCount + 1, nextUserCount);
+
+  try {
+    localStorage.setItem(LOCAL_USER_COUNT_KEY, String(nextUserCount));
+    localStorage.setItem(LOCAL_GLOBAL_COUNT_KEY, String(nextGlobalCount));
+  } catch {
+    // ignore
+  }
+
+  const summary: PresupuestosCountSummary = {
+    userCount: nextUserCount,
+    globalCount: nextGlobalCount
+  };
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('presupuestos_count_updated', { detail: summary }));
+  }
+
+  const currentUid = userId || auth.currentUser?.uid;
+  if (db) {
+    if (currentUid && currentUid !== 'invitado') {
+      try {
+        const payload: Record<string, any> = {
+          presupuestosRealizados: increment(1)
+        };
+        if (isProfessional) {
+          payload.profesionalInfo = {
+            presupuestosRealizados: increment(1)
+          };
+        }
+        await setDoc(doc(db, 'usuarios', currentUid), payload, { merge: true });
+      } catch (err) {
+        console.warn('[PresupuestosStorage] No se pudo actualizar contador en perfil de usuario:', err);
+      }
+    }
+
+    try {
+      await setDoc(
+        doc(db, 'siteStats', 'presupuestos'),
+        {
+          total: increment(1),
+          lastUpdatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
+    } catch {
+      // Non-blocking if siteStats rules restrict client write
+    }
+  }
+
+  return summary;
+}
 
 /**
  * Obtener todos los presupuestos guardados (combina localStorage y Firestore para el usuario)
@@ -135,7 +281,10 @@ export async function savePresupuesto(
     window.dispatchEvent(new CustomEvent('presupuestos_updated', { detail: newPresupuesto }));
   }
 
-  // 3. Si hay Firebase disponible y usuario logueado, sincronizar con Firestore
+  // 3. Incrementar y guardar el contador de presupuestos realizados
+  incrementPresupuestosCounter(currentUid, true).catch(() => {});
+
+  // 4. Si hay Firebase disponible y usuario logueado, sincronizar con Firestore
   if (currentUid !== 'invitado' && db) {
     try {
       await addDoc(collection(db, 'presupuestos_guardados'), {

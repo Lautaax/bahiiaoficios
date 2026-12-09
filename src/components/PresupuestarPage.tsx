@@ -24,11 +24,15 @@ import {
   ShoppingBag,
   Save,
   ArrowLeft,
+  ArrowRight,
   FolderOpen,
   Copy,
   ExternalLink,
   Bot,
-  Volume2
+  Volume2,
+  Check,
+  Award,
+  BarChart3
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -39,6 +43,8 @@ import {
   savePresupuestoDraft, 
   getPresupuestoDraft, 
   clearPresupuestoDraft, 
+  getPresupuestosCount,
+  getLocalPresupuestosCount,
   PresupuestoDraftItem 
 } from '../utils/presupuestosStorage';
 import { parseVoiceToItems } from '../utils/voiceBudgetParser';
@@ -49,12 +55,52 @@ export const PresupuestarPage: React.FC = () => {
   const { currentUser } = useAuth();
 
   // Estados de utilidad
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
+  const [presupuestosCount, setPresupuestosCount] = useState(() => getLocalPresupuestosCount());
   const [copiedLink, setCopiedLink] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [lastAutoSaveTime, setLastAutoSaveTime] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [pendingAction, setPendingAction] = useState<'pdf' | 'whatsapp' | null>(null);
+
+  const WIZARD_STEPS = [
+    { step: 1 as const, label: 'Datos y Obra', shortLabel: 'Datos', icon: User },
+    { step: 2 as const, label: 'Mano de Obra', shortLabel: 'Tareas', icon: Wrench },
+    { step: 3 as const, label: 'Materiales', shortLabel: 'Materiales', icon: ShoppingBag },
+    { step: 4 as const, label: 'Resumen y PDF', shortLabel: 'Finalizar', icon: FileText }
+  ];
+
+  // Cargar y escuchar contador persistente de presupuestos realizados
+  useEffect(() => {
+    getPresupuestosCount(currentUser?.uid).then(summary => {
+      const fromProfile = Math.max(
+        currentUser?.presupuestosRealizados || 0,
+        currentUser?.profesionalInfo?.presupuestosRealizados || 0
+      );
+      setPresupuestosCount({
+        userCount: Math.max(summary.userCount, fromProfile),
+        globalCount: Math.max(summary.globalCount, fromProfile)
+      });
+    });
+
+    const handleCountUpdated = (ev: any) => {
+      if (ev?.detail) {
+        setPresupuestosCount(prev => ({
+          userCount: Math.max(prev.userCount, ev.detail.userCount || 0),
+          globalCount: Math.max(prev.globalCount, ev.detail.globalCount || 0)
+        }));
+      }
+    };
+
+    window.addEventListener('presupuestos_count_updated', handleCountUpdated);
+    return () => window.removeEventListener('presupuestos_count_updated', handleCountUpdated);
+  }, [currentUser]);
+
+  const goToStep = (nextStep: 1 | 2 | 3 | 4) => {
+    setCurrentStep(nextStep);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // Estados para reconocimiento por voz con IA
   const [isListeningTareas, setIsListeningTareas] = useState(false);
@@ -820,6 +866,13 @@ export const PresupuestarPage: React.FC = () => {
       '4. En caso de consultas o discrepancias sobre los trabajos, las partes podrán solicitar una mediación amistosa a través de Bahía Oficios.'
     ];
 
+    if (currentUser?.profesionalInfo?.garantiaVecinal?.activa) {
+      const gDias = currentUser.profesionalInfo.garantiaVecinal.dias;
+      clausulas.push(
+        `5. GARANTÍA VECINAL BAHÍA OFICIOS: Este profesional otorga ${gDias} días de respaldo por escrito sobre los trabajos ejecutados.`
+      );
+    }
+
     clausulas.forEach(c => {
       doc.text(c, 14, currentY);
       currentY += 4;
@@ -1135,7 +1188,7 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
         </div>
       </div>
 
-      {/* Hero informativo */}
+      {/* Hero informativo con contador persistente de presupuestos */}
       <div className="max-w-4xl mx-auto mb-6 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
@@ -1143,11 +1196,11 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
               <FileText size={24} className="text-amber-300" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wider">
-                  Acceso Directo
+                  Paso a Paso
                 </span>
-                <span className="text-xs text-slate-400 font-mono">bahiaoficios.com/presupuestar</span>
+                <span className="text-xs text-slate-400 font-mono">Paso {currentStep} de 4</span>
               </div>
               <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
                 Presupuestador Online
@@ -1155,11 +1208,84 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
             </div>
           </div>
 
-          <div className="text-xs text-slate-500 dark:text-slate-400 sm:text-right">
-            <span>Precios y medidas individuales por tarea y material</span>
-            <span className="block font-bold text-slate-700 dark:text-slate-300 mt-0.5">
-              Dictado por voz inteligente con IA para rellenado automático
-            </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-900 dark:text-indigo-200"
+              title="Cantidad guardada de presupuestos realizados"
+            >
+              <BarChart3 size={16} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <div className="leading-tight">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
+                  {currentUser ? 'Tus Presupuestos' : 'Presupuestos Hechos'}
+                </span>
+                <span className="text-sm font-black">
+                  {presupuestosCount.userCount} realizado{presupuestosCount.userCount === 1 ? '' : 's'}
+                </span>
+              </div>
+            </div>
+            {presupuestosCount.globalCount > presupuestosCount.userCount && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold">
+                <Sparkles size={13} className="text-amber-500" />
+                <span>{presupuestosCount.globalCount} en Bahía</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Stepper interactivo de 4 pasos */}
+        <div className="mt-5 pt-5 border-t border-slate-100 dark:border-slate-800">
+          <div className="grid grid-cols-4 gap-2 sm:gap-3">
+            {WIZARD_STEPS.map((item) => {
+              const StepIcon = item.icon;
+              const isActive = currentStep === item.step;
+              const isCompleted = currentStep > item.step;
+              return (
+                <button
+                  key={item.step}
+                  type="button"
+                  onClick={() => goToStep(item.step)}
+                  className={`relative flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 p-2.5 sm:p-3 rounded-2xl border-2 text-center sm:text-left transition-all cursor-pointer ${
+                    isActive
+                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                      : isCompleted
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 hover:border-emerald-400'
+                        : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-indigo-300'
+                  }`}
+                >
+                  <div
+                    className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 text-xs font-black ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : isCompleted
+                          ? 'bg-emerald-500 text-white'
+                          : 'bg-white dark:bg-slate-900 text-slate-500 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {isCompleted ? <Check size={14} /> : <StepIcon size={14} />}
+                  </div>
+                  <div className="min-w-0">
+                    <span
+                      className={`block text-[9.5px] font-black uppercase tracking-wider leading-none ${
+                        isActive ? 'text-indigo-200' : isCompleted ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                      }`}
+                    >
+                      Paso {item.step}
+                    </span>
+                    <span className="block text-[11px] sm:text-xs font-extrabold truncate mt-0.5">
+                      <span className="sm:hidden">{item.shortLabel}</span>
+                      <span className="hidden sm:inline">{item.label}</span>
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          {/* Barra de progreso */}
+          <div className="mt-3 h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-indigo-600 to-emerald-500 rounded-full transition-all duration-300"
+              style={{ width: `${(currentStep / 4) * 100}%` }}
+            />
           </div>
         </div>
       </div>
@@ -1226,7 +1352,19 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
 
         <div className="p-5 sm:p-7 space-y-6">
 
-          {/* PASO 1: PARTES INTERVINIENTES */}
+          {/* PASO 1: PARTES INTERVINIENTES Y TÍTULO DE OBRA */}
+          {currentStep === 1 && (
+          <div className="space-y-5 animate-in fade-in duration-300">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  Paso 1 de 4
+                </span>
+                <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                  Datos de las Partes y Título de la Obra
+                </h2>
+              </div>
+            </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Profesional */}
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
@@ -1350,9 +1488,12 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
               className="w-full px-3.5 py-2.5 text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none"
             />
           </div>
+          </div>
+          )}
 
           {/* PASO 2: TAREAS Y MANO DE OBRA CON CANTIDAD/UNIDAD Y PRECIO INDIVIDUAL + DICTADO IA */}
-          <div className="p-4 sm:p-6 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/20 border-2 border-indigo-200 dark:border-indigo-900/60 space-y-4">
+          {currentStep === 2 && (
+          <div className="p-4 sm:p-6 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/20 border-2 border-indigo-200 dark:border-indigo-900/60 space-y-4 animate-in fade-in duration-300">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -1465,9 +1606,11 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
               </div>
             </div>
           </div>
+          )}
 
           {/* PASO 3: MATERIALES E INSUMOS CON CANTIDAD/UNIDAD Y PRECIO INDIVIDUAL + DICTADO IA */}
-          <div className="p-4 sm:p-6 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border-2 border-emerald-200 dark:border-emerald-900/60 space-y-4">
+          {currentStep === 3 && (
+          <div className="p-4 sm:p-6 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border-2 border-emerald-200 dark:border-emerald-900/60 space-y-4 animate-in fade-in duration-300">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -1577,9 +1720,50 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
                 </span>
               </div>
             </div>
-          </div>
 
-          {/* PASO 4: OBSERVACIONES Y DICTADO POR VOZ */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+              <span className="text-slate-500 dark:text-slate-400">
+                ¿Los materiales los compra el cliente? Podés dejar esta sección vacía y avanzar al paso final.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  addQuickClause('Los materiales serán provistos por el cliente en el domicilio de obra.');
+                  goToStep(4);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-bold text-xs hover:bg-emerald-50 cursor-pointer"
+              >
+                Materiales a cargo del cliente → Ir al Paso 4
+              </button>
+            </div>
+          </div>
+          )}
+
+          {/* PASO 4: OBSERVACIONES, CONDICIONES ECONÓMICAS Y EMISIÓN FINAL */}
+          {currentStep === 4 && (
+          <div className="space-y-6 animate-in fade-in duration-300">
+            {/* Resumen rápido de pasos previos */}
+            <div className="p-4 rounded-2xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 block">
+                  Paso 4 de 4 • Revisión y Emisión
+                </span>
+                <h3 className="text-base font-black">
+                  {tituloTrabajo || `${proRubro || 'Servicio Profesional'} para ${clienteNombre || 'Cliente'}`}
+                </h3>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  {validTareas.length} tarea{validTareas.length === 1 ? '' : 's'} (${numManoObra.toLocaleString('es-AR')}) •{' '}
+                  {validMateriales.length} material{validMateriales.length === 1 ? '' : 'es'} (${numMateriales.toLocaleString('es-AR')})
+                </p>
+              </div>
+              {currentUser?.profesionalInfo?.garantiaVecinal?.activa && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-amber-950 font-black text-xs shadow-sm">
+                  <Award size={14} />
+                  <span>Incluye Garantía Vecinal {currentUser.profesionalInfo.garantiaVecinal.dias} días</span>
+                </div>
+              )}
+            </div>
+
           <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -1846,45 +2030,68 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
               </div>
             </div>
           )}
+          </div>
+          )}
 
         </div>
 
-        {/* BARRA INFERIOR DE ACCIONES */}
+        {/* BARRA INFERIOR DE NAVEGACIÓN POR PASOS Y ACCIONES */}
         <div className="p-5 sm:p-6 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="w-full sm:w-auto text-center sm:text-left flex flex-col sm:flex-row sm:items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-              Total del Presupuesto:
-            </span>
-            <div className="inline-flex items-center justify-center sm:justify-start gap-2">
-              <span className="px-3.5 py-1.5 rounded-xl bg-[#0f245c] text-white dark:bg-blue-600 dark:text-white font-black text-lg sm:text-xl shadow-xs tracking-tight">
+          <div className="w-full sm:w-auto flex items-center justify-between sm:justify-start gap-3">
+            {currentStep > 1 && (
+              <button
+                type="button"
+                onClick={() => goToStep((currentStep - 1) as 1 | 2 | 3 | 4)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs transition-all cursor-pointer"
+              >
+                <ArrowLeft size={14} />
+                <span>Paso Anterior</span>
+              </button>
+            )}
+
+            <div className="text-right sm:text-left flex items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {currentStep < 4 ? 'Total Parcial:' : 'Total Final:'}
+              </span>
+              <span className="px-3 py-1 rounded-xl bg-[#0f245c] text-white dark:bg-blue-600 font-black text-base sm:text-lg shadow-xs tracking-tight">
                 ${numTotal.toLocaleString('es-AR')}
               </span>
-              {numSena > 0 && (
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-200/80 dark:bg-slate-800 px-2.5 py-1 rounded-lg">
-                  Seña: ${numSena.toLocaleString('es-AR')}
-                </span>
-              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={handleShareWhatsApp}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-all shadow-sm cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
-            >
-              <Share2 size={15} aria-hidden="true" />
-              <span>Enviar por WhatsApp</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
+            {currentStep < 4 ? (
+              <button
+                type="button"
+                onClick={() => goToStep((currentStep + 1) as 1 | 2 | 3 | 4)}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-black text-xs sm:text-sm transition-all shadow-md shadow-indigo-600/25 cursor-pointer"
+              >
+                <span>
+                  Siguiente: {WIZARD_STEPS[currentStep]?.label}
+                </span>
+                <ArrowRight size={16} />
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleShareWhatsApp}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-all shadow-sm cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  <Share2 size={15} aria-hidden="true" />
+                  <span>Enviar por WhatsApp</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={handleGeneratePdf}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-black text-xs sm:text-sm transition-all shadow-md shadow-indigo-600/30 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-            >
-              <Download size={16} aria-hidden="true" />
-              <span>Generar Presupuesto (PDF Oficial)</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={handleGeneratePdf}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-black text-xs sm:text-sm transition-all shadow-md shadow-indigo-600/30 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                >
+                  <Download size={16} aria-hidden="true" />
+                  <span>Generar Presupuesto (PDF Oficial)</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 

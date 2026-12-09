@@ -9,7 +9,7 @@ import { CachedImage } from './CachedImage';
 import { EmpresasColaboradoras } from './EmpresasColaboradoras';
 import { Skeleton } from './ui/Skeleton';
 import { JobDetailModal } from './JobDetailModal';
-import { Search, Filter, MapPin, Crown, X, ChevronDown, House, Wrench, Car, Megaphone, Sparkles, MessageSquare, ShieldCheck, CheckCircle, Tag, Scale, Scissors, Heart, Star, Briefcase, Clock, ExternalLink, CheckCircle2, DollarSign, Building2, Handshake, ChevronLeft, ChevronRight, Award, Mic, MicOff, Eye } from 'lucide-react';
+import { Search, Filter, MapPin, Crown, X, ChevronDown, House, Wrench, Car, Megaphone, Sparkles, MessageSquare, ShieldCheck, CheckCircle, Tag, Scale, Scissors, Heart, Star, Briefcase, Clock, ExternalLink, CheckCircle2, DollarSign, Building2, Handshake, ChevronLeft, ChevronRight, Award, Mic, MicOff, Eye, Users } from 'lucide-react';
 import { PROFESSIONS, ZONAS } from '../constants';
 import { api } from '../services/api';
 import { isVipActive } from '../utils/vipUtils';
@@ -33,6 +33,8 @@ export const Dashboard: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState(searchParams.get('search') || '');
   const [disponibilidadInmediata, setDisponibilidadInmediata] = useState(searchParams.get('disponibilidad') === 'true');
   const [haceUrgencias, setHaceUrgencias] = useState(searchParams.get('urgencias') === 'true');
+  const [conGarantia, setConGarantia] = useState(searchParams.get('garantia') === 'true');
+  const [conCuadrilla, setConCuadrilla] = useState(searchParams.get('cuadrilla') === 'true');
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(searchParams.get('favoritos') === 'true');
   const [minRating, setMinRating] = useState<number>(Number(searchParams.get('rating')) || 0);
   const [sortBy, setSortBy] = useState<'score' | 'rating' | 'reviews'>(searchParams.get('sort') as any || 'score');
@@ -76,13 +78,15 @@ export const Dashboard: React.FC = () => {
     if (finalSearchTerm) params.search = finalSearchTerm;
     if (haceUrgencias) params.urgencias = 'true';
     if (disponibilidadInmediata) params.disponibilidad = 'true';
+    if (conGarantia) params.garantia = 'true';
+    if (conCuadrilla) params.cuadrilla = 'true';
     if (showFavoritesOnly) params.favoritos = 'true';
     if (minRating > 0) params.rating = minRating.toString();
     if (sortBy !== 'score') params.sort = sortBy;
     
     setSearchParams(params, { replace: true });
     setCurrentPage(1); // Reset to first page on filter change
-  }, [selectedRubro, selectedZona, searchTerm, haceUrgencias, disponibilidadInmediata, showFavoritesOnly, minRating]);
+  }, [selectedRubro, selectedZona, searchTerm, haceUrgencias, disponibilidadInmediata, conGarantia, conCuadrilla, showFavoritesOnly, minRating]);
 
   useEffect(() => {
     if (currentUser?.rol === 'profesional' && currentUser?.profesionalInfo?.isVip) {
@@ -180,6 +184,8 @@ export const Dashboard: React.FC = () => {
 
       const matchesDisponibilidad = !disponibilidadInmediata || p.profesionalInfo?.disponibilidadInmediata;
       const matchesUrgencias = !haceUrgencias || p.profesionalInfo?.haceUrgencias;
+      const matchesGarantia = !conGarantia || Boolean(p.profesionalInfo?.garantiaVecinal?.activa);
+      const matchesCuadrilla = !conCuadrilla || (Array.isArray(p.profesionalInfo?.cuadrilla) && p.profesionalInfo.cuadrilla.length > 0);
 
       let isFav = false;
       if (showFavoritesOnly) {
@@ -197,9 +203,9 @@ export const Dashboard: React.FC = () => {
       const matchesFavorites = !showFavoritesOnly || isFav;
       const matchesRating = !minRating || (p.profesionalInfo?.ratingAvg || 0) >= minRating;
 
-      return matchesRubro && matchesZona && matchesSearch && matchesDisponibilidad && matchesUrgencias && matchesFavorites && matchesRating;
+      return matchesRubro && matchesZona && matchesSearch && matchesDisponibilidad && matchesUrgencias && matchesGarantia && matchesCuadrilla && matchesFavorites && matchesRating;
     });
-  }, [professionals, selectedRubro, selectedZona, searchTerm, disponibilidadInmediata, haceUrgencias, showFavoritesOnly, currentUser?.favoritos, minRating]);
+  }, [professionals, selectedRubro, selectedZona, searchTerm, disponibilidadInmediata, haceUrgencias, conGarantia, conCuadrilla, showFavoritesOnly, currentUser?.favoritos, minRating]);
 
   // Sort professionals by gamification score or selected criteria
   const sortedProfessionals = useMemo(() => {
@@ -565,6 +571,28 @@ export const Dashboard: React.FC = () => {
             >
               <div className={`w-1.5 h-1.5 rounded-full ${haceUrgencias ? 'bg-rose-500' : 'bg-slate-400'}`}></div>
               Urgencias 24h
+            </button>
+            <button
+              onClick={() => setConGarantia(!conGarantia)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                conGarantia
+                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-amber-950 border border-amber-400 shadow-xs'
+                  : 'bg-amber-50/70 text-amber-800 border border-amber-200/80 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-800/60 hover:bg-amber-100/80'
+              }`}
+            >
+              <Award size={13} className={conGarantia ? 'text-amber-950' : 'text-amber-500'} />
+              Garantía Vecinal
+            </button>
+            <button
+              onClick={() => setConCuadrilla(!conCuadrilla)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                conCuadrilla
+                  ? 'bg-sky-100 text-sky-800 border border-sky-300 dark:bg-sky-950/70 dark:text-sky-200 dark:border-sky-700'
+                  : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-700/60 dark:text-slate-300 dark:border-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Users size={13} className={conCuadrilla ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400'} />
+              Con Cuadrilla
             </button>
             <button
               onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}

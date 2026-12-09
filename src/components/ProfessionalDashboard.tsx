@@ -2,12 +2,17 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../firebase';
 import { doc, updateDoc, collection, query, where, getDocs, orderBy, arrayUnion, limit, addDoc, serverTimestamp } from 'firebase/firestore';
-import { Eye, MessageSquare, Clock, ShieldCheck, AlertCircle, Send, LayoutDashboard, UserCircle, BarChart3, ClipboardList, Star, ChevronRight, Menu, X, Bell, Settings, LogOut, MapPin, CheckCircle, MessageCircle, Briefcase, CreditCard, Tag, Crown, AlertTriangle, Heart, FileDown, FileText, Download } from 'lucide-react';
+import { Eye, MessageSquare, Clock, ShieldCheck, AlertCircle, Send, LayoutDashboard, UserCircle, BarChart3, ClipboardList, Star, ChevronRight, Menu, X, Bell, Settings, LogOut, MapPin, CheckCircle, MessageCircle, Briefcase, CreditCard, Tag, Crown, AlertTriangle, Heart, FileDown, FileText, Download, Users, Award } from 'lucide-react';
 import { VipButton } from './VipButton';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { generateProfessionalMonthlyReportPdf } from '../utils/professionalReportPdf';
 import { ProfessionalOnboarding } from './ProfessionalOnboarding';
 import { Profile } from './Profile';
+import { CuadrillaManager } from './CuadrillaManager';
+import { GarantiaVecinalBadge } from './GarantiaVecinalBadge';
+import { OnboardingChecklistCard } from './OnboardingChecklistCard';
+import { WhatsAppStatusCardGenerator } from './WhatsAppStatusCardGenerator';
+import { getPresupuestosCount, getLocalPresupuestosCount } from '../utils/presupuestosStorage';
 import { UserFavoritesSection } from './UserFavoritesSection';
 import { Skeleton } from './ui/Skeleton';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from 'recharts';
@@ -23,11 +28,12 @@ import { CachedImage } from './CachedImage';
 import { safeLocalStorage } from '../utils/storage';
 import { triggerNotificationPermissionPrompt } from './NotificationPermissionModal';
 
-type TabType = 'resumen' | 'mis-presupuestos' | 'trabajos' | 'pedidos' | 'perfil' | 'estadisticas' | 'reseñas' | 'favoritos';
+type TabType = 'resumen' | 'mis-presupuestos' | 'trabajos' | 'pedidos' | 'cuadrilla' | 'perfil' | 'estadisticas' | 'reseñas' | 'favoritos';
 
 export const ProfessionalDashboard: React.FC = () => {
   const { currentUser, logout } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [updating, setUpdating] = useState(false);
   const [activeTab, setActiveTab] = useState<TabType>('resumen');
   const [activeProfileSection, setActiveProfileSection] = useState<string>('datos');
@@ -36,9 +42,38 @@ export const ProfessionalDashboard: React.FC = () => {
   const [statsData, setStatsData] = useState<any[]>([]);
   const [fcmStatus, setFcmStatus] = useState<FcmStatus | null>(null);
   const [activatingFcm, setActivatingFcm] = useState(false);
+  const [showStatusCardModal, setShowStatusCardModal] = useState<boolean>(
+    searchParams.get('welcome') === '1'
+  );
+  const [presupuestosCount, setPresupuestosCount] = useState<number>(() => getLocalPresupuestosCount().userCount);
+
+  useEffect(() => {
+    if (searchParams.get('welcome') === '1') {
+      setShowStatusCardModal(true);
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('welcome');
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     fcmService.getStatus().then(setFcmStatus);
+    if (currentUser?.uid) {
+      getPresupuestosCount(currentUser.uid).then(({ userCount }) => {
+        const fromProfile = Math.max(
+          currentUser.presupuestosRealizados || 0,
+          currentUser.profesionalInfo?.presupuestosRealizados || 0
+        );
+        setPresupuestosCount(Math.max(userCount, fromProfile));
+      });
+    }
+    const onCountUpdate = (ev: any) => {
+      if (ev?.detail?.userCount !== undefined) {
+        setPresupuestosCount(prev => Math.max(prev, ev.detail.userCount));
+      }
+    };
+    window.addEventListener('presupuestos_count_updated', onCountUpdate);
+    return () => window.removeEventListener('presupuestos_count_updated', onCountUpdate);
   }, [currentUser]);
 
   const handleToggleFcm = async () => {
@@ -191,13 +226,15 @@ export const ProfessionalDashboard: React.FC = () => {
     { id: 'mis-presupuestos', label: 'Mis Presupuestos', icon: Tag },
     { id: 'trabajos', label: 'Tablón de Trabajos', icon: Briefcase },
     { id: 'pedidos', label: 'Presupuestos Directos', icon: ClipboardList },
+    { id: 'cuadrilla', label: 'Mi Cuadrilla', icon: Users },
     { 
       id: 'perfil', 
       label: 'Mi Perfil', 
       icon: UserCircle,
       subItems: [
         { id: 'datos', label: 'Datos Básicos', icon: UserCircle },
-        { id: 'profesional', label: 'Info Profesional', icon: Briefcase },
+        { id: 'profesional', label: 'Info Profesional y Garantía', icon: Briefcase },
+        { id: 'cuadrilla', label: 'Mi Cuadrilla', icon: Users },
         { id: 'portafolio', label: 'Portafolio', icon: Eye },
         { id: 'precios', label: 'Precios', icon: CreditCard },
         { id: 'verificacion', label: 'Verificación', icon: ShieldCheck },
@@ -410,7 +447,15 @@ export const ProfessionalDashboard: React.FC = () => {
                   <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Hola, {currentUser.nombre} 👋</h1>
                   <p className="text-gray-500 dark:text-gray-400 mt-1">Acá tenés un resumen de tu actividad hoy.</p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowStatusCardModal(true)}
+                    className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-full text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    <MessageCircle size={16} />
+                    <span>Tarjeta para Estado de WhatsApp</span>
+                  </button>
                   {profesionalInfo?.isVerified ? (
                     <span className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-700 px-4 py-2 rounded-full text-sm font-bold border border-blue-200">
                       <ShieldCheck size={18} />
@@ -424,6 +469,36 @@ export const ProfessionalDashboard: React.FC = () => {
                   )}
                 </div>
               </div>
+
+              {/* Checklist de primeros pasos (4 misiones con barra de progreso) */}
+              <OnboardingChecklistCard
+                user={currentUser}
+                onGoToPhoto={() => {
+                  setActiveTab('perfil');
+                  setActiveProfileSection('datos');
+                }}
+                onGoToVerification={() => {
+                  setActiveTab('perfil');
+                  setActiveProfileSection('verificacion');
+                }}
+                onGoToGarantiaOrCuadrilla={target => {
+                  if (target === 'cuadrilla') {
+                    setActiveTab('cuadrilla');
+                  } else {
+                    setActiveTab('perfil');
+                    setActiveProfileSection('profesional');
+                  }
+                }}
+                onOpenStatusCard={() => setShowStatusCardModal(true)}
+              />
+
+              {/* Generador de Tarjeta Digital para Estados de WhatsApp */}
+              {showStatusCardModal && (
+                <WhatsAppStatusCardGenerator
+                  user={currentUser}
+                  onClose={() => setShowStatusCardModal(false)}
+                />
+              )}
 
               {/* Quick Availability Toggle */}
               <div className="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-700 flex flex-col sm:flex-row items-center justify-between gap-6">
@@ -460,18 +535,43 @@ export const ProfessionalDashboard: React.FC = () => {
               </div>
 
               {/* Stats Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
                 <div className="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-700 group hover:border-indigo-300 transition-all">
                   <div className="flex items-center justify-between mb-4">
                     <div className="p-3 bg-amber-50 dark:bg-amber-900/30 rounded-2xl text-amber-600 dark:text-amber-400">
                       <Star size={24} />
                     </div>
-                    <span className="text-xs font-bold text-gray-500 bg-gray-50 px-2 py-1 rounded-lg">Sin cambios</span>
+                    <span className="text-xs font-bold text-gray-500 bg-gray-50 dark:bg-gray-700 dark:text-gray-300 px-2 py-1 rounded-lg">Reputación</span>
                   </div>
-                  <h3 className="text-gray-500 dark:text-gray-400 font-medium">Reputación</h3>
+                  <h3 className="text-gray-500 dark:text-gray-400 font-medium text-sm">Calificación Promedio</h3>
                   <p className="text-4xl font-black text-gray-900 dark:text-white mt-2">
                     {profesionalInfo?.ratingAvg?.toFixed(1) || '0.0'}
                   </p>
+                </div>
+
+                {/* Presupuestos Realizados Counter Card */}
+                <div className="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm border border-indigo-200/80 dark:border-indigo-800/60 group hover:border-indigo-400 transition-all flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="p-3 bg-indigo-50 dark:bg-indigo-900/40 rounded-2xl text-indigo-600 dark:text-indigo-400">
+                        <FileText size={24} />
+                      </div>
+                      <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-1 rounded-lg">
+                        Guardado
+                      </span>
+                    </div>
+                    <h3 className="text-gray-500 dark:text-gray-400 font-medium text-sm">Presupuestos Realizados</h3>
+                    <p className="text-4xl font-black text-indigo-600 dark:text-indigo-400 mt-2">
+                      {presupuestosCount}
+                    </p>
+                  </div>
+                  <Link
+                    to="/presupuestar"
+                    className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    <span>+ Crear nuevo por pasos</span>
+                    <ChevronRight size={14} />
+                  </Link>
                 </div>
 
                 <div className="bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm border border-gray-200 dark:border-gray-700 group hover:border-indigo-300 transition-all flex flex-col items-center justify-center text-center">
@@ -632,6 +732,74 @@ export const ProfessionalDashboard: React.FC = () => {
                 </div>
               </div>
 
+              {/* Tarjetas de Garantía Vecinal Dorada y Red de Cuadrillas */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="p-6 rounded-3xl bg-gradient-to-br from-amber-50 via-yellow-50/70 to-amber-100/60 dark:from-amber-950/40 dark:via-slate-800 dark:to-amber-900/20 border-2 border-amber-300/80 dark:border-amber-700/60 flex flex-col justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div className="p-3 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-500 text-amber-950 shrink-0 shadow-sm">
+                      <Award size={24} />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                        Sello Dorado de Confianza
+                      </span>
+                      <h3 className="text-lg font-black text-amber-950 dark:text-amber-100">
+                        Garantía Vecinal Bahía Oficios
+                      </h3>
+                      <p className="text-xs text-amber-900/80 dark:text-amber-200/80 mt-1">
+                        {profesionalInfo?.garantiaVecinal?.activa
+                          ? `Tenés activo tu distintivo dorado de ${profesionalInfo.garantiaVecinal.dias} días de respaldo por escrito.`
+                          : 'Activá 30, 60 o 90 días de respaldo por escrito para destacar con el sello dorado en tu perfil.'}
+                      </p>
+                    </div>
+                  </div>
+                  {profesionalInfo?.garantiaVecinal?.activa && (
+                    <GarantiaVecinalBadge garantia={profesionalInfo.garantiaVecinal} variant="hero" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveProfileSection('profesional');
+                      setActiveTab('perfil');
+                    }}
+                    className="self-start inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-amber-950 font-black text-xs transition-colors cursor-pointer"
+                  >
+                    <span>{profesionalInfo?.garantiaVecinal?.activa ? 'Editar Garantía' : 'Activar Sello Dorado'}</span>
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+
+                <div className="p-6 rounded-3xl bg-gradient-to-br from-sky-50 via-white to-indigo-50/60 dark:from-sky-950/30 dark:via-slate-800 dark:to-indigo-950/20 border-2 border-sky-200/80 dark:border-sky-800/60 flex flex-col justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div className="p-3 rounded-2xl bg-sky-600 text-white shrink-0 shadow-sm">
+                      <Users size={24} />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                        Equipos Multidisciplinarios
+                      </span>
+                      <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                        Mi Cuadrilla de Confianza
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                        {Array.isArray(profesionalInfo?.cuadrilla) && profesionalInfo.cuadrilla.length > 0
+                          ? `Tenés ${profesionalInfo.cuadrilla.length} colega${profesionalInfo.cuadrilla.length === 1 ? '' : 's'} vinculado${profesionalInfo.cuadrilla.length === 1 ? '' : 's'} visible${profesionalInfo.cuadrilla.length === 1 ? '' : 's'} en tu perfil público.`
+                          : 'Vinculá a tu electricista, plomero o gasista de confianza para mostrarse juntos en tu perfil.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('cuadrilla')}
+                    className="self-start inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    <Users size={14} />
+                    <span>Gestionar Mi Cuadrilla</span>
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+
               {/* Recent Activity / Pedidos */}
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -640,6 +808,12 @@ export const ProfessionalDashboard: React.FC = () => {
                 </div>
                 <QuoteRequestsList limitCount={3} />
               </div>
+            </div>
+          )}
+
+          {activeTab === 'cuadrilla' && (
+            <div className="animate-in fade-in slide-in-from-right-4 duration-500">
+              <CuadrillaManager />
             </div>
           )}
 

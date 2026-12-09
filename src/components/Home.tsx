@@ -503,6 +503,16 @@ export function Home() {
                 <AlertCircle size={18} />
                 URGENCIAS 24HS
               </Link>
+              {currentUser?.rol !== 'profesional' && (
+                <Link 
+                  to="/sumate-profesional"
+                  className="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-6 py-3 rounded-xl font-extrabold text-sm transition-all shadow-md shadow-emerald-500/20 active:scale-95"
+                >
+                  <Sparkles size={17} />
+                  ¿Tenés un oficio? Publicá gratis
+                  <ArrowRight size={16} />
+                </Link>
+              )}
             </div>
           </motion.div>
         </div>

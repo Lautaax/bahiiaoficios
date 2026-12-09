@@ -5,16 +5,19 @@ import { db, storage } from '../firebase';
 import { doc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, uploadBytesResumable } from 'firebase/storage';
 import { User as UserType, Role } from '../types';
-import { Camera, Save, AlertCircle, Upload, UserCog, FileText, Phone, MapPin, Mail, CheckCircle, AlertTriangle, RefreshCw, User, Briefcase, Trash2, Image as IconImage, ShieldCheck, Star, LayoutDashboard, CreditCard, BadgeCheck, Sun, Moon, Settings, Heart, FolderOpen, MessageSquare, ExternalLink, Sparkles } from 'lucide-react';
+import { Camera, Save, AlertCircle, Upload, UserCog, FileText, Phone, MapPin, Mail, CheckCircle, AlertTriangle, RefreshCw, User, Briefcase, Trash2, Image as IconImage, ShieldCheck, Star, LayoutDashboard, CreditCard, BadgeCheck, Sun, Moon, Settings, Heart, FolderOpen, MessageSquare, ExternalLink, Sparkles, Award, Users } from 'lucide-react';
 import { VipButton } from './VipButton';
 import { useSearchParams, Link } from 'react-router-dom';
 import { PROFESSIONS, ZONAS } from '../constants';
 import { motion } from 'motion/react';
 import { UserFavoritesSection } from './UserFavoritesSection';
 import { MisPresupuestos } from './MisPresupuestos';
+import { CuadrillaManager } from './CuadrillaManager';
+import { GarantiaVecinalBadge } from './GarantiaVecinalBadge';
+import { getDescriptionTemplatesForRubro } from '../utils/rubroTemplates';
 import { safeLocalStorage } from '../utils/storage';
 
-export type ProfileSection = 'datos' | 'presupuestos' | 'chats' | 'presupuestar' | 'favoritos' | 'profesional' | 'portafolio' | 'precios' | 'verificacion' | 'preferencias';
+export type ProfileSection = 'datos' | 'presupuestos' | 'chats' | 'presupuestar' | 'favoritos' | 'profesional' | 'cuadrilla' | 'portafolio' | 'precios' | 'verificacion' | 'preferencias';
 
 interface ProfileProps {
   initialSection?: ProfileSection;
@@ -31,7 +34,7 @@ export const Profile: React.FC<ProfileProps> = ({ initialSection }) => {
 
   useEffect(() => {
     const tabParam = searchParams.get('tab') || searchParams.get('section');
-    if (tabParam && ['datos', 'presupuestos', 'chats', 'presupuestar', 'favoritos', 'profesional', 'portafolio', 'precios', 'verificacion', 'preferencias'].includes(tabParam)) {
+    if (tabParam && ['datos', 'presupuestos', 'chats', 'presupuestar', 'favoritos', 'profesional', 'cuadrilla', 'portafolio', 'precios', 'verificacion', 'preferencias'].includes(tabParam)) {
       setActiveSection(tabParam as ProfileSection);
     }
   }, [searchParams]);
@@ -59,7 +62,12 @@ export const Profile: React.FC<ProfileProps> = ({ initialSection }) => {
     diasDisponibilidad: [1, 2, 3, 4, 5] as number[], // Default Mon-Fri
     preciosReferencia: [] as { servicio: string; precio: string }[],
     badges: [] as string[],
-    fotoPortada: ''
+    fotoPortada: '',
+    garantiaVecinal: {
+      activa: false,
+      dias: 30 as 30 | 60 | 90,
+      condiciones: ''
+    }
   });
 
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -154,7 +162,12 @@ export const Profile: React.FC<ProfileProps> = ({ initialSection }) => {
         nombreNegocio: currentUser.profesionalInfo?.nombreNegocio || currentUser.nombreNegocio || '',
         preciosReferencia: currentUser.profesionalInfo?.preciosReferencia || [],
         badges: currentUser.profesionalInfo?.badges || [],
-        fotoPortada: currentUser.profesionalInfo?.fotoPortada || ''
+        fotoPortada: currentUser.profesionalInfo?.fotoPortada || '',
+        garantiaVecinal: {
+          activa: currentUser.profesionalInfo?.garantiaVecinal?.activa || false,
+          dias: (currentUser.profesionalInfo?.garantiaVecinal?.dias || 30) as 30 | 60 | 90,
+          condiciones: currentUser.profesionalInfo?.garantiaVecinal?.condiciones || ''
+        }
       });
       setImagePreview(currentUser.fotoUrl || null);
       setDniPreview(currentUser.profesionalInfo?.fotoDni || null);
@@ -433,7 +446,8 @@ export const Profile: React.FC<ProfileProps> = ({ initialSection }) => {
           diasDisponibilidad: formData.diasDisponibilidad,
           nombreNegocio: formData.nombreNegocio || null,
           preciosReferencia: formData.preciosReferencia,
-          badges: formData.badges
+          badges: formData.badges,
+          garantiaVecinal: formData.garantiaVecinal
         };
       }
 
@@ -483,6 +497,7 @@ export const Profile: React.FC<ProfileProps> = ({ initialSection }) => {
     { id: 'presupuestar', label: 'Presupuestar Online', icon: FileText },
     { id: 'favoritos', label: 'Mis Favoritos', icon: Heart },
     { id: 'profesional', label: 'Info Profesional', icon: Briefcase, hide: formData.rol !== 'profesional' },
+    { id: 'cuadrilla', label: 'Mi Cuadrilla', icon: Users, hide: formData.rol !== 'profesional' },
     { id: 'portafolio', label: 'Portafolio', icon: IconImage, hide: formData.rol !== 'profesional' },
     { id: 'precios', label: 'Precios', icon: CreditCard, hide: formData.rol !== 'profesional' },
     { id: 'verificacion', label: 'Verificación', icon: BadgeCheck, hide: formData.rol !== 'profesional' },
@@ -749,6 +764,8 @@ export const Profile: React.FC<ProfileProps> = ({ initialSection }) => {
                 </div>
               </div>
             </div>
+          ) : activeSection === 'cuadrilla' && formData.rol === 'profesional' ? (
+            <CuadrillaManager />
           ) : (
             <>
               <div className="flex justify-between items-center mb-8">
@@ -846,7 +863,22 @@ export const Profile: React.FC<ProfileProps> = ({ initialSection }) => {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">Descripción</label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <label className="block text-sm font-bold text-gray-700 dark:text-gray-300">Descripción</label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">Plantillas listas:</span>
+                        {getDescriptionTemplatesForRubro(formData.rubros[0]).map((tpl, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setFormData({ ...formData, descripcion: tpl })}
+                            className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-colors cursor-pointer"
+                          >
+                            ✨ Opción {idx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <textarea name="descripcion" rows={5} value={formData.descripcion} onChange={handleChange} className="w-full px-4 py-3 border border-gray-200 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-700 outline-none focus:ring-2 focus:ring-indigo-500" />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
@@ -898,6 +930,142 @@ export const Profile: React.FC<ProfileProps> = ({ initialSection }) => {
                         );
                       })}
                     </div>
+                  </div>
+
+                  {/* Sistema de Garantía Vecinal Bahía Oficios */}
+                  <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-amber-50 via-yellow-50/70 to-amber-100/60 dark:from-amber-950/40 dark:via-slate-800 dark:to-amber-900/20 border-2 border-amber-300/80 dark:border-amber-700/60 space-y-5 shadow-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-400 via-yellow-400 to-amber-600 text-amber-950 flex items-center justify-center shrink-0 shadow-sm">
+                          <Award size={22} />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-base font-black text-amber-950 dark:text-amber-100">
+                              Garantía Vecinal Bahía Oficios
+                            </h3>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-400 text-amber-950 text-[10px] font-black uppercase">
+                              Sello Dorado
+                            </span>
+                          </div>
+                          <p className="text-xs text-amber-900/80 dark:text-amber-200/80 mt-0.5 leading-relaxed">
+                            Activá el distintivo dorado en tu perfil y presupuestos PDF ofreciendo 30, 60 o 90 días de respaldo por escrito en tus reparaciones.
+                          </p>
+                        </div>
+                      </div>
+
+                      <label className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 cursor-pointer shrink-0 shadow-2xs">
+                        <input
+                          type="checkbox"
+                          checked={formData.garantiaVecinal.activa}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              garantiaVecinal: {
+                                ...formData.garantiaVecinal,
+                                activa: e.target.checked
+                              }
+                            })
+                          }
+                          className="w-5 h-5 text-amber-600 rounded focus:ring-amber-500"
+                        />
+                        <span className="text-xs font-black text-amber-950 dark:text-amber-100">
+                          {formData.garantiaVecinal.activa ? 'Garantía Activa' : 'Activar Garantía'}
+                        </span>
+                      </label>
+                    </div>
+
+                    {formData.garantiaVecinal.activa && (
+                      <div className="space-y-4 pt-3 border-t border-amber-200/80 dark:border-amber-800/50 animate-in fade-in">
+                        <div>
+                          <label className="block text-xs font-bold text-amber-950 dark:text-amber-200 mb-2">
+                            Plazo de respaldo por escrito:
+                          </label>
+                          <div className="grid grid-cols-3 gap-2.5">
+                            {([30, 60, 90] as const).map((dias) => {
+                              const selected = formData.garantiaVecinal.dias === dias;
+                              return (
+                                <button
+                                  key={dias}
+                                  type="button"
+                                  onClick={() =>
+                                    setFormData({
+                                      ...formData,
+                                      garantiaVecinal: {
+                                        ...formData.garantiaVecinal,
+                                        dias
+                                      }
+                                    })
+                                  }
+                                  className={`p-3 rounded-xl border-2 text-center transition-all cursor-pointer ${
+                                    selected
+                                      ? 'bg-gradient-to-br from-amber-400 to-amber-500 border-amber-600 text-amber-950 shadow-md scale-[1.02]'
+                                      : 'bg-white dark:bg-slate-900 border-amber-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-amber-400'
+                                  }`}
+                                >
+                                  <div className="text-lg font-black leading-none">{dias} días</div>
+                                  <div className="text-[10px] font-bold mt-1 opacity-80">
+                                    {dias === 30 ? 'Reparaciones rápidas' : dias === 60 ? 'Instalaciones estándar' : 'Respaldo Premium'}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-amber-950 dark:text-amber-200 mb-1.5">
+                            Condiciones de la garantía escrita (opcional):
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={formData.garantiaVecinal.condiciones}
+                            onChange={(e) =>
+                              setFormData({
+                                ...formData,
+                                garantiaVecinal: {
+                                  ...formData.garantiaVecinal,
+                                  condiciones: e.target.value
+                                }
+                              })
+                            }
+                            placeholder="Ej: Cubre fallas de mano de obra e instalación con entrega de comprobante escrito. No cubre mal uso o materiales provistos defectuosos."
+                            className="w-full px-3.5 py-2.5 text-xs bg-white dark:bg-slate-900 border border-amber-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                          />
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            {[
+                              'Cubre 100% mano de obra e instalación con comprobante escrito.',
+                              'Revisión y ajuste sin cargo ante cualquier desperfecto de la reparación.',
+                              'Incluye garantía escrita en instalaciones de gas, agua o electricidad.'
+                            ].map((preset, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                onClick={() =>
+                                  setFormData({
+                                    ...formData,
+                                    garantiaVecinal: {
+                                      ...formData.garantiaVecinal,
+                                      condiciones: preset
+                                    }
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-slate-900 border border-amber-200 dark:border-slate-700 text-[10.5px] font-semibold text-amber-900 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+                              >
+                                + Usar texto sugerido {i + 1}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 mb-1.5">
+                            Vista previa de tu sello dorado en el perfil:
+                          </span>
+                          <GarantiaVecinalBadge garantia={formData.garantiaVecinal} variant="hero" />
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="p-6 bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm">

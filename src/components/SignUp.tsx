@@ -1,13 +1,30 @@
 import React, { useState, useEffect } from 'react';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { createUserWithEmailAndPassword, signInWithPopup } from 'firebase/auth';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { auth, db, storage } from '../firebase';
+import { auth, db, storage, googleProvider } from '../firebase';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { Role } from '../types';
-import { Upload, User, Briefcase, AlertCircle, Scale, ShieldAlert, ChevronDown, ChevronUp, FileText, CheckCircle2 } from 'lucide-react';
+import {
+  Upload,
+  User,
+  Briefcase,
+  AlertCircle,
+  Scale,
+  ShieldAlert,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle2,
+  Sparkles,
+  Wrench,
+  Clock,
+  ArrowRight,
+  Users,
+  Wand2
+} from 'lucide-react';
 import { ZONAS, PROFESSIONS } from '../constants';
 import { useAuth } from '../context/AuthContext';
+import { getDescriptionTemplatesForRubro } from '../utils/rubroTemplates';
 
 export interface SignUpProps {
   onSuccess?: (user: any, targetUrl: string) => void;
@@ -20,48 +37,57 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
   const redirectUrl = rawRedirect || '/';
   const customMessage = searchParams.get('motivo');
   const roleParam = searchParams.get('role');
+  const prefillNombre = searchParams.get('nombre') || '';
+  const prefillRubro = searchParams.get('rubro') || '';
+  const prefillZona = searchParams.get('zona') || '';
+  const prefillTelefono = searchParams.get('telefono') || '';
+  const inviterName = searchParams.get('inviter') || '';
+  const refSource = searchParams.get('ref') || '';
 
   const { currentUser, loading: authLoading } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [nombre, setNombre] = useState('');
+  const [nombre, setNombre] = useState(prefillNombre);
   const [nombreNegocio, setNombreNegocio] = useState('');
-  const [telefono, setTelefono] = useState('');
-  const [role, setRole] = useState<Role>(roleParam === 'profesional' ? 'profesional' : 'cliente');
+  const [telefono, setTelefono] = useState(prefillTelefono);
+  const [role, setRole] = useState<Role>(
+    roleParam === 'profesional' || refSource === 'cuadrilla' ? 'profesional' : 'cliente'
+  );
 
-  // Helper to determine the dashboard route based on user role
   const getDashboardRoute = (userRole: string): string => {
-    if (userRole === 'profesional') return '/dashboard-profesional';
+    if (userRole === 'profesional') return '/dashboard-profesional?welcome=1';
     if (userRole === 'admin') return '/admin';
     return '/dashboard';
   };
 
-  // If already logged in, redirect directly to dashboard
   useEffect(() => {
     if (currentUser && !authLoading) {
-      const target = (rawRedirect && rawRedirect !== '/') ? rawRedirect : getDashboardRoute(currentUser.rol);
+      const target =
+        rawRedirect && rawRedirect !== '/' ? rawRedirect : getDashboardRoute(currentUser.rol);
       navigate(target, { replace: true });
     }
   }, [currentUser, authLoading, rawRedirect, navigate]);
-  const [zona, setZona] = useState('Centro');
-  const [rubro, setRubro] = useState('Electricista'); // Default for professionals
-  const [rubrosSeleccionados, setRubrosSeleccionados] = useState<string[]>([]);
+
+  const [zona, setZona] = useState(prefillZona || 'Centro');
+  const [rubrosSeleccionados, setRubrosSeleccionados] = useState<string[]>(() => {
+    if (prefillRubro) {
+      const exact = PROFESSIONS.find(p => p.name.toLowerCase() === prefillRubro.toLowerCase());
+      return exact ? [exact.name] : [prefillRubro];
+    }
+    return [];
+  });
   const [descripcion, setDescripcion] = useState('');
   const [direccion, setDireccion] = useState('');
   const [contactEmail, setContactEmail] = useState('');
-  const [cuit, setCuit] = useState('');
-  const [haceFactura, setHaceFactura] = useState(false);
-  const [tipoFactura, setTipoFactura] = useState<'A' | 'C' | ''>('');
-  const [haceUrgencias, setHaceUrgencias] = useState(false);
-  const [disponibilidadInmediata, setDisponibilidadInmediata] = useState(true);
+  const [haceUrgencias, setHaceUrgencias] = useState(searchParams.get('urgencias') === 'true');
+  const [disponibilidadInmediata] = useState(true);
   const [matriculado, setMatriculado] = useState(false);
-  const [preciosReferencia, setPreciosReferencia] = useState<{ servicio: string; precio: string }[]>([]);
-  const [acceptTerms, setAcceptTerms] = useState(false);
-  const [acceptDisclaimer, setAcceptDisclaimer] = useState(false);
-  const [acceptProDeclaration, setAcceptProDeclaration] = useState(false);
+  const [garantiaActiva, setGarantiaActiva] = useState(searchParams.get('garantia') === 'true');
+  const [acceptAllLegal, setAcceptAllLegal] = useState(false);
   const [showLegalDetails, setShowLegalDetails] = useState(false);
+  const [showExtraFields, setShowExtraFields] = useState(false);
   const [passwordStrength, setPasswordStrength] = useState(0);
-  
+
   const [step, setStep] = useState(1);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -70,6 +96,8 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
 
   const rubros = PROFESSIONS.map(p => p.name);
   const zonas = ZONAS;
+
+  const smartTemplates = getDescriptionTemplatesForRubro(rubrosSeleccionados[0]);
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -85,8 +113,9 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
     } else {
       if (rubrosSeleccionados.length < 5) {
         setRubrosSeleccionados([...rubrosSeleccionados, r]);
+        setError('');
       } else {
-        setError('Puedes seleccionar hasta 5 rubros.');
+        setError('Podés seleccionar hasta 5 rubros.');
       }
     }
   };
@@ -94,8 +123,6 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
   const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setPassword(val);
-    
-    // Simple strength calculation
     let strength = 0;
     if (val.length >= 6) strength += 1;
     if (val.length >= 10) strength += 1;
@@ -105,13 +132,46 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
     setPasswordStrength(strength);
   };
 
+  const handleGoogleSignUp = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const userDocRef = doc(db, 'usuarios', result.user.uid);
+      const userDoc = await getDoc(userDocRef);
+
+      if (!userDoc.exists()) {
+        const params = new URLSearchParams();
+        params.set('role', role);
+        if (zona) params.set('zona', zona);
+        if (rubrosSeleccionados[0]) params.set('rubro', rubrosSeleccionados[0]);
+        if (telefono) params.set('telefono', telefono);
+        if (inviterName) params.set('inviter', inviterName);
+        if (garantiaActiva) params.set('garantia', 'true');
+        navigate(`/complete-profile?${params.toString()}`, { replace: true });
+      } else {
+        const userData = { uid: result.user.uid, ...userDoc.data() } as any;
+        const target =
+          rawRedirect && rawRedirect !== '/' ? rawRedirect : getDashboardRoute(userData.rol);
+        if (onSuccess) onSuccess(userData, target);
+        navigate(target, { replace: true });
+      }
+    } catch (err: any) {
+      console.error(err);
+      if (err?.code !== 'auth/popup-closed-by-user') {
+        setError('No pudimos iniciar sesión con Google. Intentá nuevamente o usá tu email.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleNextStep = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    // Validar datos del paso 1
-    if (!nombre || !email || !password || !telefono) {
-      setError('Por favor, completa todos los campos obligatorios.');
+    if (!nombre.trim() || !email.trim() || !password || !telefono.trim()) {
+      setError('Completá tu nombre, WhatsApp, email y contraseña para continuar.');
       return;
     }
 
@@ -120,29 +180,14 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
       return;
     }
 
-    const phoneRegex = /^[0-9]{10,15}$/;
-    if (!phoneRegex.test(telefono.replace(/\D/g, ''))) {
-      setError('Por favor, ingresa un número de teléfono válido.');
+    const cleanPhone = telefono.replace(/\D/g, '');
+    if (cleanPhone.length < 8 || cleanPhone.length > 15) {
+      setError('Ingresá un número de WhatsApp válido (ej: 2914123456).');
       return;
     }
 
-    if (!imageFile) {
-      setError('La foto de perfil es obligatoria.');
-      return;
-    }
-
-    if (!acceptTerms) {
-      setError('Debes aceptar los Términos y Condiciones y la Política de Privacidad.');
-      return;
-    }
-
-    if (!acceptDisclaimer) {
-      setError('Debes aceptar expresamente el Deslinde de Responsabilidad Legal para continuar.');
-      return;
-    }
-
-    if (role === 'profesional' && !acceptProDeclaration) {
-      setError('Debes aceptar la Declaración Jurada de idoneidad y responsabilidad profesional.');
+    if (!acceptAllLegal) {
+      setError('Marcá la casilla de términos y condiciones para crear tu cuenta.');
       return;
     }
 
@@ -156,49 +201,63 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     if (e) e.preventDefault();
     setError('');
-    
-    if (!acceptTerms || !acceptDisclaimer || (role === 'profesional' && !acceptProDeclaration)) {
-      setError('Debes aceptar los Términos, el Deslinde de Responsabilidad y la Declaración Jurada.');
+
+    if (!acceptAllLegal) {
+      setError('Debés aceptar los Términos y Condiciones para finalizar el registro.');
       return;
     }
 
     if (role === 'profesional' && rubrosSeleccionados.length === 0) {
-      setError('Debes seleccionar al menos un rubro.');
+      setError('Elegí al menos un oficio o rubro para publicar tu perfil.');
       return;
     }
 
     setLoading(true);
 
     try {
-      // 1. Create User in Firebase Auth
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const { uid } = userCredential.user;
 
-      let fotoUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(nombre)}&background=random`;
+      let fotoUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(nombre.trim())}&background=4f46e5&color=fff&size=256`;
 
-      // 2. Upload Image (Mandatory)
+      // Foto opcional: si eligió una, comprimir y subir sin trabar el registro si falla
       if (imageFile) {
         try {
+          const imageCompression = (await import('browser-image-compression')).default;
+          const compressed = await imageCompression(imageFile, {
+            maxSizeMB: 0.7,
+            maxWidthOrHeight: 1024,
+            fileType: 'image/webp'
+          });
+          const webpFile = new File([compressed], 'profile.webp', { type: 'image/webp' });
           const storageRef = ref(storage, `profile_images/${uid}`);
-          await uploadBytes(storageRef, imageFile);
+          await uploadBytes(storageRef, webpFile);
           fotoUrl = await getDownloadURL(storageRef);
-        } catch (uploadError: any) {
-          setError(uploadError.message || "Error al subir la imagen de perfil.");
-          setLoading(false);
-          return;
+        } catch (uploadError) {
+          console.warn('No se pudo subir foto inicial, usando avatar por defecto:', uploadError);
         }
       }
 
-      // 3. Prepare User Data for Firestore
+      const baseSlug = nombre
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)+/g, '');
+      const slug = `${baseSlug || 'profesional'}-${uid.substring(0, 4)}`;
+
+      const cleanPhone = telefono.replace(/\D/g, '');
       const userData: any = {
         uid,
-        nombre,
-        nombreNegocio: nombreNegocio || null,
-        email,
-        telefono: telefono.replace(/\D/g, ''),
-        rol: role, // Mapping local state 'role' to DB field 'rol'
+        nombre: nombre.trim(),
+        nombreNegocio: nombreNegocio.trim() || null,
+        email: email.trim(),
+        telefono: cleanPhone,
+        rol: role,
         ciudad: 'Bahía Blanca',
-        zona,
+        zona: zona || 'Centro',
+        slug,
         createdAt: serverTimestamp(),
         fotoUrl,
         aceptoTerminos: true,
@@ -206,48 +265,62 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
         declaracionJuradaProfesional: role === 'profesional',
         versionTerminos: '2026-03-v2',
         fechaAceptacionTerminos: serverTimestamp(),
+        ...(inviterName ? { invitadoPor: inviterName } : {})
       };
 
-      // Add professional specific fields if applicable
       if (role === 'profesional') {
+        const defaultDesc =
+          descripcion.trim() ||
+          getDescriptionTemplatesForRubro(rubrosSeleccionados[0])[0];
+
         userData.profesionalInfo = {
           rubro: rubrosSeleccionados[0],
           rubros: rubrosSeleccionados,
-          descripcion: descripcion || 'Profesional registrado en Oficios Bahía.',
+          descripcion: defaultDesc,
           isVip: false,
+          isVerified: false,
           ratingAvg: 0,
           reviewCount: 0,
           fotosTrabajos: [],
           fotosTrabajosDetalle: [],
-          telefono: telefono.replace(/\D/g, ''),
-          direccion,
-          contactEmail: contactEmail || email,
-          cuit,
-          haceFactura,
-          tipoFactura,
+          telefono: cleanPhone,
+          direccion: direccion.trim(),
+          contactEmail: contactEmail.trim() || email.trim(),
+          cuit: '',
+          haceFactura: false,
+          tipoFactura: '',
           haceUrgencias,
           disponibilidadInmediata,
           matriculado,
-          nombreNegocio: nombreNegocio || null,
-          preciosReferencia,
-          badges: []
+          nombreNegocio: nombreNegocio.trim() || null,
+          preciosReferencia: [],
+          badges: [],
+          ...(garantiaActiva
+            ? {
+                garantiaVecinal: {
+                  activa: true,
+                  dias: 30,
+                  condiciones: 'Garantía escrita de 30 días sobre mano de obra.'
+                }
+              }
+            : {})
         };
       }
 
-      // 4. Create Document in Firestore
       await setDoc(doc(db, 'usuarios', uid), userData);
 
-      // 5. Success Hook & Redirect to dashboard consistently
-      const target = (rawRedirect && rawRedirect !== '/') ? rawRedirect : getDashboardRoute(role);
+      const target =
+        rawRedirect && rawRedirect !== '/' ? rawRedirect : getDashboardRoute(role);
       if (onSuccess) {
         onSuccess(userData, target);
       }
       navigate(target, { replace: true });
-      
     } catch (err: any) {
       console.error(err);
       if (err.code === 'permission-denied') {
-        setError('⚠️ Error de permisos en Firestore. Tu cuenta de autenticación se creó, pero no se pudo guardar tu perfil. \n\nSOLUCIÓN: Ve a la consola de Firebase -> Firestore Database -> Reglas, y pega el contenido del archivo "firestore.rules" de este proyecto.');
+        setError('Error de permisos al guardar el perfil. Intentá nuevamente.');
+      } else if (err.code === 'auth/email-already-in-use') {
+        setError('Ese email ya está registrado. Probá iniciar sesión o ingresar con Google.');
       } else {
         setError(err.message || 'Error al registrarse');
       }
@@ -257,391 +330,548 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8 bg-white p-8 rounded-xl shadow-md">
-        <div>
-          <div className="flex items-center justify-center mb-4">
-            <div className="bg-indigo-600 p-3 rounded-2xl shadow-lg shadow-indigo-200">
-              <User className="text-white" size={32} />
-            </div>
+    <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 py-8 sm:py-12 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-lg w-full space-y-6 bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-2xl shadow-lg border border-slate-200/80 dark:border-slate-800">
+        {/* Header */}
+        <div className="text-center">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold mb-3">
+            <Clock size={13} />
+            <span>Registro gratis en 30 segundos • 0% comisiones</span>
           </div>
-          <h2 className="text-center text-3xl font-extrabold text-gray-900 tracking-tight">
-            Crear Cuenta
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+            {role === 'profesional' ? 'Publicá tu Oficio Gratis' : 'Crear Cuenta Gratis'}
           </h2>
-          <p className="mt-2 text-center text-sm text-gray-500">
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             {customMessage === 'solicitar_trabajo'
-              ? 'Registrate gratis para solicitar un trabajo o presupuesto'
-              : 'Únete a la comunidad de oficios de Bahía Blanca'}
+              ? 'Registrate gratis para solicitar un trabajo o pedir presupuestos'
+              : role === 'profesional'
+              ? 'Recibí consultas directas por WhatsApp de vecinos de Bahía Blanca'
+              : 'Conectá con oficios verificados de Bahía Blanca'}
           </p>
         </div>
 
+        {/* Banner de invitación de cuadrilla */}
+        {inviterName && (
+          <div className="bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 p-3.5 rounded-xl text-xs sm:text-sm text-sky-900 dark:text-sky-200 flex items-start gap-2.5">
+            <Users size={18} className="text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+            <div className="leading-snug">
+              <strong className="block font-bold mb-0.5">
+                ¡{inviterName} te invitó a sumarte a su cuadrilla!
+              </strong>
+              Creá tu perfil gratis en 1 minuto para vincularse en Bahía Oficios y recibir trabajos juntos.
+            </div>
+          </div>
+        )}
+
         {customMessage === 'solicitar_trabajo' && (
-          <div className="bg-indigo-50 border border-indigo-200 p-3.5 rounded-xl text-xs sm:text-sm text-indigo-800 flex items-start gap-2.5">
-            <span className="text-base">💼</span>
+          <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 p-3.5 rounded-xl text-xs sm:text-sm text-indigo-800 dark:text-indigo-200 flex items-start gap-2.5">
+            <Briefcase size={18} className="text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
             <div className="leading-snug">
               <strong className="block font-bold mb-0.5">Registrate gratis para solicitar un trabajo</strong>
-              Creá tu cuenta de cliente para publicar tu pedido sin costo y recibir propuestas directas de profesionales verificados.
+              Publicá tu pedido sin costo y recibí propuestas directas de profesionales verificados.
             </div>
           </div>
         )}
 
-        {/* Progress Bar */}
-        <div className="relative pt-1">
-          <div className="flex mb-2 items-center justify-between">
-            <div>
-              <span className="text-xs font-semibold inline-block py-1 px-2 uppercase rounded-full text-indigo-600 bg-indigo-100">
-                Paso {step} de {role === 'profesional' ? '2' : '1'}
+        {/* Selector visual de tipo de cuenta */}
+        {step === 1 && (
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setRole('profesional')}
+              className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                role === 'profesional'
+                  ? 'border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40 shadow-sm'
+                  : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300 bg-white dark:bg-slate-800'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <div
+                  className={`p-2 rounded-lg ${
+                    role === 'profesional'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Wrench size={16} />
+                </div>
+                {role === 'profesional' && (
+                  <CheckCircle2 size={18} className="text-indigo-600 dark:text-indigo-400" />
+                )}
+              </div>
+              <div className="text-sm font-extrabold text-slate-900 dark:text-white">Tengo un Oficio</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                Quiero ofrecer mis servicios gratis
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRole('cliente')}
+              className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                role === 'cliente'
+                  ? 'border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40 shadow-sm'
+                  : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300 bg-white dark:bg-slate-800'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <div
+                  className={`p-2 rounded-lg ${
+                    role === 'cliente'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <User size={16} />
+                </div>
+                {role === 'cliente' && (
+                  <CheckCircle2 size={18} className="text-indigo-600 dark:text-indigo-400" />
+                )}
+              </div>
+              <div className="text-sm font-extrabold text-slate-900 dark:text-white">Busco un Oficio</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                Quiero pedir presupuestos
+              </div>
+            </button>
+          </div>
+        )}
+
+        {/* Botón rápido de Google (solo en paso 1) */}
+        {step === 1 && (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={handleGoogleSignUp}
+              disabled={loading}
+              className="w-full flex items-center justify-center gap-2.5 px-4 py-3.5 border border-slate-300 dark:border-slate-700 shadow-xs text-sm font-bold rounded-xl text-slate-800 dark:text-white bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer disabled:opacity-50"
+            >
+              <svg className="h-5 w-5" viewBox="0 0 24 24">
+                <path
+                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  fill="#4285F4"
+                />
+                <path
+                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  fill="#34A853"
+                />
+                <path
+                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                  fill="#FBBC05"
+                />
+                <path
+                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                  fill="#EA4335"
+                />
+              </svg>
+              <span>Continuar con Google (más rápido)</span>
+            </button>
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-slate-200 dark:border-slate-700" />
+              <span className="flex-shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                o registrate con tu email
               </span>
-            </div>
-            <div className="text-right">
-              <span className="text-xs font-semibold inline-block text-indigo-600">
-                {step === 1 ? (role === 'profesional' ? '50%' : '100%') : '100%'}
-              </span>
+              <div className="flex-grow border-t border-slate-200 dark:border-slate-700" />
             </div>
           </div>
-          <div className="overflow-hidden h-2 mb-4 text-xs flex rounded bg-indigo-100">
-            <div 
-              style={{ width: step === 1 ? (role === 'profesional' ? '50%' : '100%') : '100%' }} 
-              className="shadow-none flex flex-col text-center whitespace-nowrap text-white justify-center bg-indigo-600 transition-all duration-500"
-            ></div>
+        )}
+
+        {/* Barra de progreso */}
+        {role === 'profesional' && (
+          <div className="relative">
+            <div className="flex mb-1.5 items-center justify-between text-xs font-bold">
+              <span className="text-indigo-600 dark:text-indigo-400">
+                Paso {step} de 2: {step === 1 ? 'Tus datos básicos' : 'Tu oficio y presentación'}
+              </span>
+              <span className="text-slate-400">{step === 1 ? '50%' : '100%'}</span>
+            </div>
+            <div className="overflow-hidden h-1.5 rounded-full bg-indigo-100 dark:bg-slate-800">
+              <div
+                style={{ width: step === 1 ? '50%' : '100%' }}
+                className="h-full bg-indigo-600 transition-all duration-300 rounded-full"
+              />
+            </div>
           </div>
-        </div>
-        
+        )}
+
         {error && (
-          <div className="bg-red-50 border-l-4 border-red-400 p-4 mb-4 rounded-r-lg animate-in fade-in slide-in-from-top-2">
-            <div className="flex items-center">
-              <AlertCircle className="text-red-400 mr-2" size={18} />
-              <p className="text-red-700 text-sm font-medium">{error}</p>
-            </div>
+          <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 p-3.5 rounded-xl flex items-start gap-2">
+            <AlertCircle className="text-red-500 shrink-0 mt-0.5" size={18} />
+            <p className="text-red-700 dark:text-red-300 text-xs sm:text-sm font-medium">{error}</p>
           </div>
         )}
 
-        <form className="mt-8 space-y-6" onSubmit={step === 1 ? handleNextStep : handleSubmit}>
+        <form className="space-y-5" onSubmit={step === 1 ? handleNextStep : handleSubmit}>
           {step === 1 ? (
-            <div className="space-y-5">
-              {/* Profile Image Upload */}
-              <div className="flex flex-col items-center justify-center mb-8">
-                <div className="relative group">
-                  <div className="w-28 h-28 rounded-full overflow-hidden border-4 border-white shadow-xl group-hover:border-indigo-100 transition-all">
-                    <img 
-                      src={imagePreview || `https://ui-avatars.com/api/?name=${encodeURIComponent(nombre || 'User')}&background=random`} 
-                      alt="Profile Preview" 
+            <div className="space-y-4">
+              {/* Foto opcional compacta */}
+              <div className="flex items-center gap-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700">
+                <div className="relative shrink-0">
+                  <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-white dark:border-slate-700 shadow-sm">
+                    <img
+                      src={
+                        imagePreview ||
+                        `https://ui-avatars.com/api/?name=${encodeURIComponent(nombre || 'BO')}&background=4f46e5&color=fff`
+                      }
+                      alt="Vista previa"
                       className="w-full h-full object-cover"
                     />
                   </div>
-                  <label 
-                    htmlFor="file-upload" 
-                    className="absolute bottom-1 right-1 bg-indigo-600 text-white p-2 rounded-full cursor-pointer hover:bg-indigo-700 shadow-lg transform transition-transform hover:scale-110"
+                  <label
+                    htmlFor="file-upload"
+                    className="absolute -bottom-1 -right-1 bg-indigo-600 text-white p-1.5 rounded-full cursor-pointer hover:bg-indigo-700 shadow-md"
+                    title="Subir foto"
                   >
-                    <Upload size={16} />
+                    <Upload size={12} />
                   </label>
-                  <input 
-                    id="file-upload" 
-                    type="file" 
-                    accept="image/*" 
-                    className="hidden" 
+                  <input
+                    id="file-upload"
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
                     onChange={handleImageChange}
                   />
                 </div>
-                <span className="mt-3 text-xs text-gray-500 font-semibold uppercase tracking-wider">Foto de perfil obligatoria</span>
+                <div className="min-w-0">
+                  <label
+                    htmlFor="file-upload"
+                    className="text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer hover:text-indigo-600"
+                  >
+                    Foto de perfil (opcional)
+                  </label>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                    Podés subirla ahora o después desde tu panel. Los perfiles con foto reciben 3x más contactos.
+                  </p>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label htmlFor="nombre" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Nombre Completo</label>
+                  <label htmlFor="nombre" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Nombre y Apellido *
+                  </label>
                   <input
                     id="nombre"
                     name="nombre"
                     type="text"
                     required
-                    placeholder="Tu nombre y apellido"
-                    className="appearance-none block w-full px-4 py-3 border border-gray-200 placeholder-gray-400 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm bg-gray-50"
+                    placeholder="Ej: Juan Pérez"
+                    className="w-full px-3.5 py-3 border border-slate-200 dark:border-slate-700 placeholder-slate-400 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm bg-slate-50 dark:bg-slate-800"
                     value={nombre}
-                    onChange={(e) => setNombre(e.target.value)}
+                    onChange={e => setNombre(e.target.value)}
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="telefono" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Teléfono (WhatsApp)</label>
+                  <label htmlFor="telefono" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    WhatsApp *
+                  </label>
                   <input
                     id="telefono"
                     name="telefono"
                     type="tel"
                     required
-                    placeholder="Ej: 2915551234"
-                    className="appearance-none block w-full px-4 py-3 border border-gray-200 placeholder-gray-400 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm bg-gray-50"
+                    placeholder="Ej: 2914123456"
+                    className="w-full px-3.5 py-3 border border-slate-200 dark:border-slate-700 placeholder-slate-400 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm bg-slate-50 dark:bg-slate-800"
                     value={telefono}
-                    onChange={(e) => setTelefono(e.target.value)}
+                    onChange={e => setTelefono(e.target.value)}
                   />
                 </div>
-                
+              </div>
+
+              <div>
+                <label htmlFor="zona" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Barrio / Zona en Bahía Blanca *
+                </label>
+                <select
+                  id="zona"
+                  className="w-full px-3.5 py-3 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                  value={zona}
+                  onChange={e => setZona(e.target.value)}
+                >
+                  {zonas.map(z => (
+                    <option key={z} value={z}>
+                      {z}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label htmlFor="email" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Email</label>
+                  <label htmlFor="email" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Email *
+                  </label>
                   <input
                     id="email"
                     name="email"
                     type="email"
                     required
                     placeholder="tu@email.com"
-                    className="appearance-none block w-full px-4 py-3 border border-gray-200 placeholder-gray-400 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm bg-gray-50"
+                    className="w-full px-3.5 py-3 border border-slate-200 dark:border-slate-700 placeholder-slate-400 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm bg-slate-50 dark:bg-slate-800"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={e => setEmail(e.target.value)}
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="password" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Contraseña</label>
+                  <label htmlFor="password" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Contraseña *
+                  </label>
                   <input
                     id="password"
                     name="password"
                     type="password"
                     required
                     placeholder="Mínimo 6 caracteres"
-                    className="appearance-none block w-full px-4 py-3 border border-gray-200 placeholder-gray-400 text-gray-900 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm bg-gray-50"
+                    className="w-full px-3.5 py-3 border border-slate-200 dark:border-slate-700 placeholder-slate-400 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm bg-slate-50 dark:bg-slate-800"
                     value={password}
                     onChange={handlePasswordChange}
                   />
                   {password && (
-                    <div className="mt-2 flex gap-1.5 h-1.5">
-                      {[1, 2, 3, 4, 5].map((i) => (
-                        <div 
-                          key={i} 
-                          className={`flex-1 rounded-full transition-all duration-500 ${
-                            i <= passwordStrength 
-                              ? (passwordStrength <= 2 ? 'bg-red-400' : passwordStrength <= 4 ? 'bg-yellow-400' : 'bg-green-400') 
-                              : 'bg-gray-200'
+                    <div className="mt-1.5 flex gap-1 h-1">
+                      {[1, 2, 3, 4, 5].map(i => (
+                        <div
+                          key={i}
+                          className={`flex-1 rounded-full transition-all ${
+                            i <= passwordStrength
+                              ? passwordStrength <= 2
+                                ? 'bg-red-400'
+                                : passwordStrength <= 4
+                                ? 'bg-amber-400'
+                                : 'bg-emerald-500'
+                              : 'bg-slate-200 dark:bg-slate-700'
                           }`}
                         />
                       ))}
                     </div>
                   )}
                 </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="role" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Soy...</label>
-                    <select
-                      id="role"
-                      name="role"
-                      className="block w-full px-4 py-3 border border-gray-200 bg-gray-50 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm"
-                      value={role}
-                      onChange={(e) => setRole(e.target.value as Role)}
-                    >
-                      <option value="cliente">Cliente</option>
-                      <option value="profesional">Profesional</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="zona" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Zona (Barrio)</label>
-                    <input
-                      id="zona"
-                      type="text"
-                      placeholder="Ej: Centro, Patagonia..."
-                      className="block w-full px-4 py-3 border border-gray-200 bg-gray-50 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm"
-                      value={zona}
-                      onChange={(e) => setZona(e.target.value)}
-                      list="zonas-list"
-                    />
-                    <datalist id="zonas-list">
-                      {zonas.map((z) => (
-                        <option key={z} value={z} />
-                      ))}
-                    </datalist>
-                  </div>
-                </div>
               </div>
             </div>
           ) : (
-            <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">
-              <div className="flex items-center justify-between mb-2">
+            <div className="space-y-5">
+              <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <div className="bg-indigo-100 p-2 rounded-lg">
-                    <Briefcase className="text-indigo-600" size={18} />
+                  <div className="bg-indigo-100 dark:bg-indigo-950 p-2 rounded-lg">
+                    <Briefcase className="text-indigo-600 dark:text-indigo-400" size={18} />
                   </div>
-                  <h3 className="text-lg font-bold text-gray-900">Datos Profesionales</h3>
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                      Elegí tu Oficio
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Podés sumar foto, DNI y trabajos después desde tu panel
+                    </p>
+                  </div>
                 </div>
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   onClick={() => setStep(1)}
-                  className="text-xs font-bold text-indigo-600 hover:text-indigo-700 bg-indigo-50 px-3 py-1.5 rounded-lg transition-colors"
+                  className="text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 px-3 py-1.5 rounded-lg"
                 >
                   ← Volver
                 </button>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2 ml-1">Rubros (Selecciona hasta 5)</label>
-                <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto p-3 border border-gray-200 rounded-xl bg-gray-50 custom-scrollbar">
-                  {rubros.map((r) => (
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
+                  ¿Qué oficios hacés? (Elegí hasta 5) *
+                </label>
+                <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto p-3 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800/70">
+                  {rubros.map(r => {
+                    const selected = rubrosSeleccionados.includes(r);
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => toggleRubro(r)}
+                        className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                        }`}
+                      >
+                        {selected ? `✓ ${r}` : r}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Plantillas inteligentes de descripción con 1 toque */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="descripcion"
+                    className="block text-xs font-bold text-slate-700 dark:text-slate-300"
+                  >
+                    Presentación rápida (opcional)
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                    <Wand2 size={12} />
+                    Tocá una plantilla lista:
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {smartTemplates.map((tpl, idx) => (
                     <button
-                      key={r}
+                      key={idx}
                       type="button"
-                      onClick={() => toggleRubro(r)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                        rubrosSeleccionados.includes(r)
-                          ? 'bg-indigo-600 text-white shadow-md shadow-indigo-100 scale-105'
-                          : 'bg-white text-gray-600 border border-gray-200 hover:border-indigo-300 hover:text-indigo-600'
-                      }`}
+                      onClick={() => setDescripcion(tpl)}
+                      className="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors cursor-pointer"
                     >
-                      {r}
+                      ✨ Opción {idx + 1}
                     </button>
                   ))}
                 </div>
-              </div>
 
-              <div>
-                <label htmlFor="descripcion" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Descripción de tus servicios</label>
                 <textarea
                   id="descripcion"
-                  rows={4}
-                  className="block w-full px-4 py-3 border border-gray-200 bg-gray-50 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm"
-                  placeholder="Contanos sobre tu experiencia y lo que ofrecés..."
+                  rows={3}
+                  className="block w-full px-3.5 py-3 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                  placeholder="Tocá una opción arriba o escribí brevemente qué trabajos realizás..."
                   value={descripcion}
-                  onChange={(e) => setDescripcion(e.target.value)}
+                  onChange={e => setDescripcion(e.target.value)}
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="direccion" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Dirección</label>
+              {/* Toggles rápidos de alto valor */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <label className="flex items-center gap-2.5 p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
                   <input
-                    id="direccion"
-                    type="text"
-                    placeholder="Tu dirección..."
-                    className="block w-full px-4 py-3 border border-gray-200 bg-gray-50 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm"
-                    value={direccion}
-                    onChange={(e) => setDireccion(e.target.value)}
+                    type="checkbox"
+                    className="h-4 w-4 text-indigo-600 rounded"
+                    checked={haceUrgencias}
+                    onChange={e => setHaceUrgencias(e.target.checked)}
                   />
-                </div>
-                <div>
-                  <label htmlFor="contactEmail" className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1 ml-1">Email de Contacto</label>
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Urgencias 24hs</span>
+                </label>
+                <label className="flex items-center gap-2.5 p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
                   <input
-                    id="contactEmail"
-                    type="email"
-                    placeholder={email}
-                    className="block w-full px-4 py-3 border border-gray-200 bg-gray-50 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all sm:text-sm"
-                    value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)}
+                    type="checkbox"
+                    className="h-4 w-4 text-indigo-600 rounded"
+                    checked={matriculado}
+                    onChange={e => setMatriculado(e.target.checked)}
                   />
-                </div>
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Matriculado</span>
+                </label>
+                <label className="flex items-center gap-2.5 p-3 bg-amber-50/70 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 text-amber-600 rounded"
+                    checked={garantiaActiva}
+                    onChange={e => setGarantiaActiva(e.target.checked)}
+                  />
+                  <span className="text-xs font-bold text-amber-800 dark:text-amber-300">Garantía 30d</span>
+                </label>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl border border-gray-100 hover:border-indigo-200 transition-colors cursor-pointer group">
-                  <input
-                    id="haceUrgencias"
-                    type="checkbox"
-                    className="h-5 w-5 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded-lg transition-all"
-                    checked={haceUrgencias}
-                    onChange={(e) => setHaceUrgencias(e.target.checked)}
-                  />
-                  <label htmlFor="haceUrgencias" className="text-xs font-bold text-gray-700 cursor-pointer group-hover:text-indigo-600 transition-colors">Urgencias 24/7</label>
-                </div>
-                <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl border border-gray-100 hover:border-indigo-200 transition-colors cursor-pointer group">
-                  <input
-                    id="matriculado"
-                    type="checkbox"
-                    className="h-5 w-5 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded-lg transition-all"
-                    checked={matriculado}
-                    onChange={(e) => setMatriculado(e.target.checked)}
-                  />
-                  <label htmlFor="matriculado" className="text-xs font-bold text-gray-700 cursor-pointer group-hover:text-indigo-600 transition-colors">Matriculado</label>
-                </div>
+              {/* Campos opcionales colapsables */}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowExtraFields(!showExtraFields)}
+                  className="text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-indigo-600 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {showExtraFields ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  {showExtraFields ? 'Ocultar datos opcionales' : 'Agregar nombre de fantasía o dirección (opcional)'}
+                </button>
+                {showExtraFields && (
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Nombre comercial (opcional)"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white rounded-xl text-sm"
+                      value={nombreNegocio}
+                      onChange={e => setNombreNegocio(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Dirección aproximada (opcional)"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white rounded-xl text-sm"
+                      value={direccion}
+                      onChange={e => setDireccion(e.target.value)}
+                    />
+                    <input
+                      type="email"
+                      placeholder={`Email público (${email || 'opcional'})`}
+                      className="sm:col-span-2 w-full px-3.5 py-2.5 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white rounded-xl text-sm"
+                      value={contactEmail}
+                      onChange={e => setContactEmail(e.target.value)}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* Bloque Obligatorio de Términos, Privacidad y Deslinde Legal */}
-          <div className="space-y-3 pt-2">
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
-                  <Scale size={15} className="text-indigo-600 dark:text-indigo-400" />
-                  <span>Acuerdos Legales y Deslinde Obligatorio</span>
-                </div>
+          {/* Bloque legal unificado en 1 sola casilla */}
+          <div className="space-y-3 pt-1">
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700/80">
+              <div className="flex items-start gap-2.5">
+                <input
+                  id="acceptAllLegal"
+                  type="checkbox"
+                  required
+                  className="mt-0.5 h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 rounded shrink-0 cursor-pointer"
+                  checked={acceptAllLegal}
+                  onChange={e => setAcceptAllLegal(e.target.checked)}
+                />
+                <label
+                  htmlFor="acceptAllLegal"
+                  className="text-xs text-slate-700 dark:text-slate-300 leading-snug cursor-pointer select-none"
+                >
+                  Acepto los{' '}
+                  <Link
+                    to="/terms"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline"
+                  >
+                    Términos
+                  </Link>
+                  , la{' '}
+                  <Link
+                    to="/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline"
+                  >
+                    Privacidad
+                  </Link>{' '}
+                  y el deslinde legal de Bahía Oficios como directorio gratuito de contacto directo.
+                </label>
+              </div>
+
+              <div className="mt-2 pl-6">
                 <button
                   type="button"
                   onClick={() => setShowLegalDetails(!showLegalDetails)}
-                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-0.5"
+                  className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-indigo-600 inline-flex items-center gap-1 cursor-pointer"
                 >
-                  {showLegalDetails ? (
-                    <>Ocultar detalles <ChevronUp size={12} /></>
-                  ) : (
-                    <>Ver resumen legal <ChevronDown size={12} /></>
-                  )}
+                  <Scale size={12} />
+                  {showLegalDetails ? 'Ocultar resumen legal' : 'Ver resumen legal'}
+                  {showLegalDetails ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                 </button>
               </div>
 
-              {/* Acordeón explicativo con los 5 puntos clave de deslinde legal */}
               {showLegalDetails && (
-                <div className="mb-3 p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200/80 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 space-y-2 leading-relaxed">
+                <div className="mt-2.5 p-3 bg-white dark:bg-slate-900 rounded-lg border border-slate-200/80 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
                   <div className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400 font-bold">
-                    <ShieldAlert size={14} className="shrink-0 mt-0.5" />
+                    <ShieldAlert size={13} className="shrink-0 mt-0.5" />
                     <span>Resumen de Exención de Responsabilidad (Bahía Blanca):</span>
                   </div>
                   <p>
-                    <strong>1. Mero Tablón de Contacto:</strong> Bahía Oficios y su desarrollador actúan únicamente como directorio pasivo. No intervienen en presupuestos, tarifas, pagos ni ejecución de trabajos.
+                    <strong>1. Directorio pasivo:</strong> Bahía Oficios conecta vecinos y trabajadores sin cobrar comisiones ni intervenir en pagos o trabajos.
                   </p>
                   <p>
-                    <strong>2. Exención por Daños y Siniestros:</strong> La plataforma queda totalmente liberada de responsabilidad civil o penal ante roturas, fugas de gas, incendios, electrocuciones, vicios de obra o accidentes corporales.
+                    <strong>2. Responsabilidad exclusiva:</strong> Cada profesional responde por sus presupuestos, matrículas y trabajos realizados.
                   </p>
                   <p>
-                    <strong>3. Transacciones y Señas:</strong> La plataforma no maneja dinero ni comisiones. Cualquier anticipo o pago es a exclusivo riesgo entre cliente y profesional.
+                    <strong>3. Jurisdicción:</strong> Tribunales Ordinarios de Bahía Blanca.
                   </p>
-                  <p>
-                    <strong>4. Verificación de Matrículas:</strong> El cliente tiene el deber inexcusable de solicitar la matrícula oficial en mano (Camuzzi, EDES, colegios) antes de contratar.
-                  </p>
-                  <p>
-                    <strong>5. Jurisdicción:</strong> Se fija competencia exclusiva en los Tribunales Ordinarios de Bahía Blanca.
-                  </p>
-                </div>
-              )}
-
-              {/* Checkbox 1: Términos y Privacidad */}
-              <div className="flex items-start gap-2.5 mb-2.5">
-                <input
-                  id="acceptTerms"
-                  type="checkbox"
-                  required
-                  className="mt-0.5 h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 rounded shrink-0 cursor-pointer"
-                  checked={acceptTerms}
-                  onChange={(e) => setAcceptTerms(e.target.checked)}
-                />
-                <label htmlFor="acceptTerms" className="text-xs text-slate-700 dark:text-slate-300 leading-snug cursor-pointer select-none">
-                  Acepto los <Link to="/terms" target="_blank" rel="noopener noreferrer" className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline">Términos y Condiciones</Link> y la <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline">Política de Privacidad</Link>.
-                </label>
-              </div>
-
-              {/* Checkbox 2: Deslinde Legal de Responsabilidad */}
-              <div className="flex items-start gap-2.5 mb-2.5">
-                <input
-                  id="acceptDisclaimer"
-                  type="checkbox"
-                  required
-                  className="mt-0.5 h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 rounded shrink-0 cursor-pointer"
-                  checked={acceptDisclaimer}
-                  onChange={(e) => setAcceptDisclaimer(e.target.checked)}
-                />
-                <label htmlFor="acceptDisclaimer" className="text-xs text-slate-700 dark:text-slate-300 leading-snug cursor-pointer select-none">
-                  <span className="font-semibold text-slate-900 dark:text-white">Deslinde Legal:</span> Eximo expresamente a Bahía Oficios, a sus creadores y administradores de toda responsabilidad civil, penal, laboral o patrimonial por siniestros, daños, vicios de obra, estafas o pagos entre las partes.
-                </label>
-              </div>
-
-              {/* Checkbox 3: Declaración Jurada Profesional (si rol es profesional) */}
-              {role === 'profesional' && (
-                <div className="flex items-start gap-2.5 pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
-                  <input
-                    id="acceptProDeclaration"
-                    type="checkbox"
-                    required
-                    className="mt-0.5 h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 rounded shrink-0 cursor-pointer"
-                    checked={acceptProDeclaration}
-                    onChange={(e) => setAcceptProDeclaration(e.target.checked)}
-                  />
-                  <label htmlFor="acceptProDeclaration" className="text-xs text-slate-700 dark:text-slate-300 leading-snug cursor-pointer select-none">
-                    <span className="font-semibold text-slate-900 dark:text-white">Declaración Jurada Profesional:</span> Declaro que mis datos y matrículas son verídicos, asumiendo total y exclusiva responsabilidad legal y civil por mis prestaciones y presupuestos.
-                  </label>
                 </div>
               )}
             </div>
@@ -649,18 +879,36 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
             <button
               type="submit"
               disabled={loading}
-              className="group relative w-full flex justify-center py-2.5 px-4 border border-transparent text-xs sm:text-sm font-bold rounded-xl text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 transition-colors shadow-xs"
+              className="w-full flex items-center justify-center gap-2 py-3.5 px-5 text-sm font-extrabold rounded-xl text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 transition-all shadow-md shadow-indigo-600/20 cursor-pointer"
             >
-              {loading ? 'Procesando...' : (step === 1 && role === 'profesional' ? 'Siguiente paso' : 'Aceptar términos y Registrarme')}
+              {loading ? (
+                'Creando tu perfil...'
+              ) : step === 1 && role === 'profesional' ? (
+                <>
+                  <span>Siguiente: Elegir mi Oficio</span>
+                  <ArrowRight size={17} />
+                </>
+              ) : (
+                <>
+                  <Sparkles size={17} />
+                  <span>{role === 'profesional' ? 'Publicar mi Perfil Gratis' : 'Crear Cuenta Gratis'}</span>
+                </>
+              )}
             </button>
           </div>
-          
-          <div className="text-center mt-4">
-            <Link 
-              to={redirectUrl !== '/' ? `/login?redirect=${encodeURIComponent(redirectUrl)}${customMessage ? `&motivo=${encodeURIComponent(customMessage)}` : ''}` : '/login'} 
-              className="text-sm text-indigo-600 hover:text-indigo-500 font-medium"
+
+          <div className="text-center pt-1">
+            <Link
+              to={
+                redirectUrl !== '/'
+                  ? `/login?redirect=${encodeURIComponent(redirectUrl)}${
+                      customMessage ? `&motivo=${encodeURIComponent(customMessage)}` : ''
+                    }`
+                  : '/login'
+              }
+              className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline font-semibold"
             >
-              ¿Ya tienes cuenta? Inicia sesión
+              ¿Ya tenés cuenta? Iniciá sesión
             </Link>
           </div>
         </form>
@@ -668,3 +916,4 @@ export const SignUp: React.FC<SignUpProps> = ({ onSuccess }) => {
     </div>
   );
 };
+

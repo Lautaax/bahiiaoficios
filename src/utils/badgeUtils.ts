@@ -92,6 +92,36 @@ export const BADGE_DEFINITIONS: Record<string, Omit<ProfessionalBadge, 'acquired
     },
     tooltip: '⏱️ Puntualidad Destacada: Cumplimiento de tiempos y visitas acordadas.'
   },
+  garantia_vecinal: {
+    id: 'garantia_vecinal',
+    label: 'Garantía Vecinal',
+    shortLabel: 'Garantía',
+    description: 'Respaldo por escrito en sus reparaciones con sello dorado de Garantía Vecinal Bahía Oficios.',
+    category: 'confianza',
+    icon: 'Award',
+    colorClass: {
+      bg: 'bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-100 dark:from-amber-950/70 dark:via-yellow-950/60 dark:to-amber-900/50',
+      text: 'text-amber-900 dark:text-amber-200',
+      border: 'border-amber-400/90 dark:border-amber-600/80',
+      icon: 'text-amber-500 fill-amber-400'
+    },
+    tooltip: '🏅 Garantía Vecinal Bahía Oficios: Respaldo formal por escrito en trabajos realizados.'
+  },
+  cuadrilla_equipo: {
+    id: 'cuadrilla_equipo',
+    label: 'Trabaja en Cuadrilla',
+    shortLabel: 'Cuadrilla',
+    description: 'Cuenta con un equipo multidisciplinario vinculado de colegas de confianza en Bahía Blanca.',
+    category: 'calidad',
+    icon: 'Users',
+    colorClass: {
+      bg: 'bg-sky-50 dark:bg-sky-950/50',
+      text: 'text-sky-800 dark:text-sky-300',
+      border: 'border-sky-200 dark:border-sky-800/60',
+      icon: 'text-sky-600 dark:text-sky-400'
+    },
+    tooltip: '👷‍♂️ Red de Cuadrilla: Equipo coordinado de distintos oficios de confianza.'
+  },
   garantia_bahia: {
     id: 'garantia_bahia',
     label: 'Garantía en Trabajos',
@@ -120,6 +150,32 @@ export function getProfessionalBadges(professional: User): ProfessionalBadge[] {
   const info = professional.profesionalInfo;
   const rawBadges = (info.badges || []).map(b => b.toLowerCase().trim());
   const badges: ProfessionalBadge[] = [];
+
+  // 0. Garantía Vecinal Bahía Oficios (Distintivo Dorado prioritario)
+  if (info.garantiaVecinal?.activa && info.garantiaVecinal?.dias) {
+    const dias = info.garantiaVecinal.dias;
+    badges.push({
+      ...BADGE_DEFINITIONS.garantia_vecinal,
+      label: `Garantía Vecinal ${dias} días`,
+      shortLabel: `Garantía ${dias}d`,
+      description: info.garantiaVecinal.condiciones?.trim()
+        ? `${dias} días de respaldo por escrito: ${info.garantiaVecinal.condiciones}`
+        : `Ofrece ${dias} días de respaldo por escrito en reparaciones e instalaciones bajo el sello Garantía Vecinal Bahía Oficios.`,
+      tooltip: `🏅 Garantía Vecinal ${dias} días: Respaldo formal por escrito en Bahía Blanca.`
+    });
+  }
+
+  // 0b. Cuadrilla Multidisciplinaria
+  if (Array.isArray(info.cuadrilla) && info.cuadrilla.length > 0) {
+    const totalEquipo = info.cuadrilla.length + 1;
+    badges.push({
+      ...BADGE_DEFINITIONS.cuadrilla_equipo,
+      label: `Cuadrilla (${totalEquipo} oficios)`,
+      shortLabel: `Cuadrilla x${totalEquipo}`,
+      description: `Equipo multidisciplinario vinculado con ${info.cuadrilla.map(m => m.rubro).slice(0, 3).join(', ')}.`,
+      tooltip: `👷‍♂️ Cuadrilla de ${totalEquipo} integrantes vinculados en Bahía Blanca.`
+    });
+  }
 
   // 1. Respuesta Rápida:
   // Awarded if badge explicitly present or has high responsiveness (disponibilidadInmediata, or marked)
@@ -176,8 +232,8 @@ export function getProfessionalBadges(professional: User): ProfessionalBadge[] {
     });
   }
 
-  // 7. Garantía:
-  if (rawBadges.some(b => b.includes('garantía') || b.includes('garantia'))) {
+  // 7. Garantía (solo si no tiene ya la Garantía Vecinal dorada activa):
+  if (!info.garantiaVecinal?.activa && rawBadges.some(b => b.includes('garantía') || b.includes('garantia'))) {
     badges.push({
       ...BADGE_DEFINITIONS.garantia_bahia
     });

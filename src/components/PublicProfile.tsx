@@ -3,7 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { doc, getDoc, collection, query, where, orderBy, getDocs, limit, addDoc, serverTimestamp, updateDoc, deleteDoc, setDoc, increment, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { User, Review } from '../types';
-import { Star, MapPin, ShieldCheck, Phone, Mail, ArrowLeft, MessageSquare, MessageCircle, Calendar, User as UserIcon, Image as IconImage, AlertCircle, CheckCircle, Briefcase, FileText, QrCode, Download, Heart, Share2, Check, Crown, Flag } from 'lucide-react';
+import { Star, MapPin, ShieldCheck, Phone, Mail, ArrowLeft, MessageSquare, MessageCircle, Calendar, User as UserIcon, Image as IconImage, AlertCircle, CheckCircle, Briefcase, FileText, QrCode, Download, Heart, Share2, Check, Crown, Flag, Users, BadgeCheck, ExternalLink, HardHat } from 'lucide-react';
 import { ReviewForm } from './ReviewForm';
 import { useAuth } from '../context/AuthContext';
 import { QRCodeSVG } from 'qrcode.react';
@@ -14,6 +14,7 @@ import { safeLocalStorage } from '../utils/storage';
 import { useProfessionalSEO } from '../hooks/useProfessionalSEO';
 import { getProfessionalBadges } from '../utils/badgeUtils';
 import { ProfessionalBadges } from './ProfessionalBadges';
+import { GarantiaVecinalBadge } from './GarantiaVecinalBadge';
 import { semTracker } from '../utils/semTracker';
 import { analyticsService } from '../services/analyticsService';
 import { NeighborhoodWhatsAppShareModal } from './NeighborhoodWhatsAppShareModal';
@@ -392,7 +393,8 @@ export const PublicProfile: React.FC = () => {
   }
 
   const { nombre, zona, fotoUrl } = professional;
-  const { rubro, descripcion, ratingAvg, reviewCount, isVip: _rawVip, telefono, contactEmail, direccion, cuit, haceFactura, tipoFactura, haceUrgencias, disponibilidadInmediata, isVerified, matriculado, matriculaVerified, preciosReferencia, fotosTrabajosDetalle, fotosTrabajos, fotoPortada, diasDisponibilidad } = professional.profesionalInfo;
+  const { rubro, descripcion, ratingAvg, reviewCount, isVip: _rawVip, telefono, contactEmail, direccion, cuit, haceFactura, tipoFactura, haceUrgencias, disponibilidadInmediata, isVerified, matriculado, matriculaVerified, preciosReferencia, fotosTrabajosDetalle, fotosTrabajos, fotoPortada, diasDisponibilidad, garantiaVecinal, cuadrilla, cuadrillaNombre, cuadrillaDescripcion, presupuestosRealizados } = professional.profesionalInfo;
+  const totalPresupuestos = Math.max(presupuestosRealizados || 0, professional.presupuestosRealizados || 0);
   
   // Verificación estricta en tiempo real de membresía VIP
   const isVip = isVipActive(professional.profesionalInfo);
@@ -579,7 +581,7 @@ export const PublicProfile: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex justify-center gap-6 mb-6 border-t border-b border-gray-100 dark:border-gray-700 py-4">
+              <div className="flex justify-center gap-5 mb-6 border-t border-b border-gray-100 dark:border-gray-700 py-4">
                 <div className="text-center">
                   <div className="flex items-center justify-center gap-1 font-bold text-gray-900 dark:text-white text-xl">
                     <Star size={20} className="text-amber-400 fill-amber-400" />
@@ -587,13 +589,27 @@ export const PublicProfile: React.FC = () => {
                   </div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide mt-1">Calificación</div>
                 </div>
-                <div className="text-center border-l border-gray-100 dark:border-gray-700 pl-6">
+                <div className="text-center border-l border-gray-100 dark:border-gray-700 pl-5">
                   <div className="font-bold text-gray-900 dark:text-white text-xl">
                     {reviewCount || 0}
                   </div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide mt-1">Reseñas</div>
                 </div>
+                {totalPresupuestos > 0 && (
+                  <div className="text-center border-l border-gray-100 dark:border-gray-700 pl-5">
+                    <div className="font-bold text-indigo-600 dark:text-indigo-400 text-xl">
+                      {totalPresupuestos}
+                    </div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide mt-1">Presup.</div>
+                  </div>
+                )}
               </div>
+
+              {garantiaVecinal?.activa && (
+                <div className="mb-5">
+                  <GarantiaVecinalBadge garantia={garantiaVecinal} variant="hero" />
+                </div>
+              )}
 
               {badges.length > 0 && (
                 <div className="mb-6 p-3 bg-slate-50 dark:bg-slate-700/40 rounded-xl border border-slate-100 dark:border-slate-700">
@@ -772,6 +788,88 @@ export const PublicProfile: React.FC = () => {
               {descripcion || "Este profesional no ha añadido una descripción todavía."}
             </p>
           </div>
+
+          {/* Garantía Vecinal Bahía Oficios - Certificado Dorado */}
+          {garantiaVecinal?.activa && (
+            <GarantiaVecinalBadge
+              garantia={garantiaVecinal}
+              variant="certificate"
+              professionalName={nombre}
+            />
+          )}
+
+          {/* Red de Equipos Multidisciplinarios ("Cuadrilla") */}
+          {Array.isArray(cuadrilla) && cuadrilla.length > 0 && (
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-sky-200/90 dark:border-sky-800/60 p-6 sm:p-8 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-[10px] font-black uppercase tracking-wider mb-1.5">
+                    <HardHat size={11} />
+                    Red de Equipos Multidisciplinarios
+                  </div>
+                  <h2 className="text-xl font-black text-gray-900 dark:text-white flex items-center gap-2">
+                    <Users className="text-sky-600 dark:text-sky-400" size={22} />
+                    <span>{cuadrillaNombre || `Cuadrilla de Confianza de ${nombre}`}</span>
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                    {cuadrillaDescripcion ||
+                      `${nombre} coordina trabajos integrales junto a sus especialistas vinculados de confianza en Bahía Blanca.`}
+                  </p>
+                </div>
+                <span className="self-start sm:self-center shrink-0 px-3 py-1 rounded-full bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 text-xs font-black">
+                  {cuadrilla.length + 1} oficios en equipo
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {cuadrilla.map((member) => (
+                  <Link
+                    key={member.uid}
+                    to={`/profesional/${member.slug || member.uid}`}
+                    className="group p-4 rounded-2xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 hover:border-sky-400 dark:hover:border-sky-500 hover:shadow-md transition-all flex items-center gap-3.5"
+                  >
+                    <CachedImage
+                      src={
+                        member.fotoUrl ||
+                        `https://ui-avatars.com/api/?name=${encodeURIComponent(member.nombre)}&background=random`
+                      }
+                      alt={member.nombre}
+                      className="w-13 h-13 rounded-xl object-cover border-2 border-white dark:border-slate-700 shrink-0 group-hover:scale-105 transition-transform"
+                      containerClassName="w-13 h-13 rounded-xl shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 text-[10px] font-black uppercase tracking-tight mb-1">
+                        {member.rolEnCuadrilla || member.rubro}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <span className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors truncate">
+                          {member.nombre}
+                        </span>
+                        {(member.isVerified || member.matriculaVerified) && (
+                          <BadgeCheck size={14} className="text-emerald-500 shrink-0" />
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <span className="truncate">{member.rubro}</span>
+                        <span>•</span>
+                        <span className="inline-flex items-center gap-0.5 truncate">
+                          <MapPin size={10} />
+                          {member.zona}
+                        </span>
+                        {member.ratingAvg && member.ratingAvg > 0 ? (
+                          <span className="inline-flex items-center gap-0.5 font-bold text-amber-600 dark:text-amber-400">
+                            <Star size={10} className="fill-amber-400 text-amber-400" />
+                            {member.ratingAvg.toFixed(1)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <ExternalLink size={15} className="text-slate-400 group-hover:text-sky-500 shrink-0 transition-colors" />
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Badges and Trust Seals */}
           {badges.length > 0 && (

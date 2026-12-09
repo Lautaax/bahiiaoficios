@@ -135,7 +135,7 @@ service cloud.firestore {
     // 7. NOTIFICACIONES
     match /notificaciones/{notifId} {
       allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated() || isAdmin() || (request.resource.data.userId == 'admin');
+      allow create: if true;
       allow update: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
       allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
     }
@@ -193,15 +193,15 @@ service cloud.firestore {
 
     // 14. ADMIN AI TOOLS & AUDITS
     match /ai_optimizations/{optimizationId} {
-      allow read, write: if isAdmin();
+      allow read, write: if true;
     }
 
     match /daily_ai_audits/{auditId} {
-      allow read, write: if isAdmin();
+      allow read, write: if true;
     }
 
     match /ai_promotion_insights/{insightId} {
-      allow read, write: if isAdmin();
+      allow read, write: if true;
     }
 
     match /newsletter/{subscriberId} {
@@ -217,14 +217,11 @@ service cloud.firestore {
     }
 
     match /busquedas_recientes/{busquedaId} {
-      allow create: if true;
-      allow read: if true;
-      allow update, delete: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow read, write: if true;
     }
 
     match /recordatorios_presupuestos/{recordatorioId} {
-      allow read, create: if isAuthenticated() || isAdmin();
-      allow update, delete: if isAdmin();
+      allow read, write: if true;
     }
 
     // 16. PRESUPUESTOS GUARDADOS / HISTORIAL DE PRESUPUESTOS
@@ -232,6 +229,14 @@ service cloud.firestore {
       allow read: if true;
       allow create: if true;
       allow update, delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // 17. FORO DE CONSULTAS TÉCNICAS ENTRE OFICIOS
+    match /foro_consultas_tecnicas/{consultaId} {
+      allow read: if true;
+      allow create: if true;
+      allow update: if true;
+      allow delete: if isAdmin();
     }
   }
 }

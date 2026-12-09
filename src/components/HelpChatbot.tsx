@@ -1,34 +1,40 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, Bot, User, Loader2, X, MessageSquare, Construction, Info } from 'lucide-react';
-import { GoogleGenAI } from "@google/genai";
 import { motion, AnimatePresence } from 'motion/react';
 
-const SYSTEM_INSTRUCTION = `Eres el asistente virtual de "Bahia Oficios", un portal de profesionales y oficios en Bahía Blanca, Argentina.
-Tu objetivo es ayudar a los usuarios con:
-1. Información sobre la plataforma:
-   - Registro gratuito para clientes y profesionales.
-   - Los profesionales pueden ser VIP para más visibilidad.
-   - Contacto directo con profesionales vía teléfono o email.
-   - Reseñas: solo clientes registrados pueden dejar reseñas.
-   - Verificación: los profesionales verificados han enviado DNI/Matrícula.
-   - Pagos: se pueden pagar señas por Mercado Pago de forma segura.
-2. Guía de uso: cómo buscar, cómo registrarse, cómo ver perfiles.
-3. Consejos de construcción y mantenimiento:
-   - Brinda tips útiles sobre albañilería, electricidad, plomería, pintura, etc.
-   - Ayuda a los usuarios a entender qué tipo de profesional necesitan para su problema.
-   - Da consejos de seguridad (ej: no tocar cables pelados, cerrar la llave de paso en fugas).
-
-Responde siempre de forma amable, profesional y concisa. Si no sabes algo sobre la plataforma, sugiere contactar al soporte técnico en soporte@bahiaoficios.com.
-Usa un tono cercano pero respetuoso.`;
+const SYSTEM_INSTRUCTION = `Eres el asistente de ayuda de "Bahía Oficios", portal comunitario de profesionales en Bahía Blanca, Argentina.`;
 
 interface Message {
   role: 'user' | 'model';
   text: string;
 }
 
+function getLocalHelpResponse(query: string): string {
+  const q = query.toLowerCase();
+  if (q.includes('precio') || q.includes('costo') || q.includes('mano de obra') || q.includes('cuanto')) {
+    return 'Podés calcular costos estimativos de mano de obra para Bahía Blanca en la "Calculadora de Costos" del menú Herramientas.';
+  }
+  if (q.includes('presupuesto') || q.includes('cotiz')) {
+    return 'Podés pedir presupuestos sin cargo desde "Trabajos Solicitados" o utilizar "Presupuestar Online" en tu perfil.';
+  }
+  if (q.includes('registro') || q.includes('cuenta') || q.includes('anotar')) {
+    return 'Registrarse en Bahía Oficios es 100% gratuito tanto para clientes como para trabajadores. Podés hacerlo desde el botón "Ingresar / Registrarme".';
+  }
+  if (q.includes('vip') || q.includes('destac')) {
+    return 'La membresía VIP permite a los profesionales figurar en los primeros puestos del directorio con la insignia dorada VIP.';
+  }
+  if (q.includes('verific') || q.includes('dni') || q.includes('matricul')) {
+    return 'Para verificar tu cuenta profesional, subí una foto de tu DNI o matrícula en la sección Mi Perfil > Verificación.';
+  }
+  if (q.includes('techo') || q.includes('viento') || q.includes('salinidad') || q.includes('tosca') || q.includes('white')) {
+    return 'Para consultas técnicas sobre arquitectura bahiense (vientos pampero, salinidad en Ing. White o tipos de tosca), visitá el nuevo "Foro Técnico entre Oficios".';
+  }
+  return 'En Bahía Oficios podés encontrar profesionales verificados, solicitar cotizaciones directas por WhatsApp y consultar herramientas gratuitas de obra. ¿Querés información sobre algún oficio en particular?';
+}
+
 export const HelpChatbot: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([
-    { role: 'model', text: '¡Hola! Soy tu asistente de Bahia Oficios. ¿En qué puedo ayudarte hoy? Puedo darte info de la plataforma o tips de construcción.' }
+    { role: 'model', text: '¡Hola! Soy el asistente de orientación de Bahía Oficios. ¿En qué puedo ayudarte hoy sobre la plataforma o los servicios?' }
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -52,31 +58,26 @@ export const HelpChatbot: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
-      const model = "gemini-3-flash-preview";
-      
-      const history = messages.map(m => ({
-        role: m.role as "user" | "model",
-        parts: [{ text: m.text }]
-      }));
-
-      const response = await ai.models.generateContent({
-        model: model,
-        contents: [
-          ...history,
-          { role: 'user', parts: [{ text: userMessage }] }
-        ],
-        config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
-          temperature: 0.7,
-        }
+      const res = await fetch('/api/help-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: userMessage, history: messages })
       });
 
-      const botResponse = response.text || 'Lo siento, no pude procesar tu solicitud.';
-      setMessages(prev => [...prev, { role: 'model', text: botResponse }]);
-    } catch (error) {
-      console.error("Error calling Gemini:", error);
-      setMessages(prev => [...prev, { role: 'model', text: 'Hubo un error al conectar con el asistente. Por favor, intenta de nuevo más tarde.' }]);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.reply) {
+          setMessages(prev => [...prev, { role: 'model', text: data.reply }]);
+          return;
+        }
+      }
+
+      // Local smart guidance fallback
+      const fallbackReply = getLocalHelpResponse(userMessage);
+      setMessages(prev => [...prev, { role: 'model', text: fallbackReply }]);
+    } catch {
+      const fallbackReply = getLocalHelpResponse(userMessage);
+      setMessages(prev => [...prev, { role: 'model', text: fallbackReply }]);
     } finally {
       setIsLoading(false);
     }

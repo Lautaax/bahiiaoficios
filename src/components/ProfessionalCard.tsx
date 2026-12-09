@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { User } from '../types';
-import { Star, MapPin, Phone, MessageSquare, MessageCircle, Mail, X, Briefcase, Heart, Share2, Check, BadgeCheck, Clock, Zap } from 'lucide-react';
+import { Star, MapPin, Phone, MessageSquare, MessageCircle, Mail, X, Briefcase, Heart, Share2, Check, BadgeCheck, Clock, Zap, Users } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../firebase';
 import { collection, query, where, getDocs, addDoc, serverTimestamp, doc, updateDoc } from 'firebase/firestore';
@@ -11,6 +11,7 @@ import { CachedImage } from './CachedImage';
 import { safeLocalStorage } from '../utils/storage';
 import { getProfessionalBadges } from '../utils/badgeUtils';
 import { ProfessionalBadges } from './ProfessionalBadges';
+import { GarantiaVecinalBadge } from './GarantiaVecinalBadge';
 import { semTracker } from '../utils/semTracker';
 import { analyticsService } from '../services/analyticsService';
 import { NeighborhoodWhatsAppShareModal } from './NeighborhoodWhatsAppShareModal';
@@ -115,7 +116,9 @@ export const ProfessionalCard: React.FC<ProfessionalCardProps> = ({ professional
     matriculaVerified, 
     preciosReferencia, 
     fotoPortada, 
-    diasDisponibilidad 
+    diasDisponibilidad,
+    garantiaVecinal,
+    cuadrilla
   } = professional.profesionalInfo;
 
   const isVip = isVipActive(professional.profesionalInfo);
@@ -377,6 +380,24 @@ export const ProfessionalCard: React.FC<ProfessionalCardProps> = ({ professional
               <span className="text-[11px] text-slate-400">A convenir</span>
             )}
           </div>
+
+          {/* Garantía Vecinal Dorada & Cuadrilla Multidisciplinaria highlights */}
+          {(garantiaVecinal?.activa || (Array.isArray(cuadrilla) && cuadrilla.length > 0)) && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-2">
+              {garantiaVecinal?.activa && (
+                <GarantiaVecinalBadge garantia={garantiaVecinal} variant="pill" />
+              )}
+              {Array.isArray(cuadrilla) && cuadrilla.length > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800"
+                  title={`Equipo multidisciplinario de ${cuadrilla.length + 1} oficios vinculados`}
+                >
+                  <Users size={11} />
+                  Cuadrilla ({cuadrilla.length + 1})
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Trust and Performance Badges (Respuesta Rápida, Muy Valorado, etc.) */}
           {badges.length > 0 && (

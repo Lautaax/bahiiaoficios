@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Zap, Award, ShieldCheck, ScrollText, Crown, Clock, CheckCircle2, 
-  HelpCircle, Sparkles, Check
+  HelpCircle, Sparkles, Check, Users
 } from 'lucide-react';
 import { ProfessionalBadge } from '../types';
 
@@ -40,6 +40,8 @@ export const ProfessionalBadges: React.FC<ProfessionalBadgesProps> = ({
         return <Clock size={11} className={iconClass} />;
       case 'CheckCircle2':
         return <CheckCircle2 size={11} className={iconClass} />;
+      case 'Users':
+        return <Users size={11} className={iconClass} />;
       default:
         return <Sparkles size={11} className={iconClass} />;
     }

@@ -29,7 +29,9 @@ import {
   getPresupuestos, 
   deletePresupuesto, 
   downloadPresupuestoPdf, 
-  sharePresupuestoWhatsApp 
+  sharePresupuestoWhatsApp,
+  getPresupuestosCount,
+  getLocalPresupuestosCount
 } from '../utils/presupuestosStorage';
 import { ContratoPresupuestoModal } from './ContratoPresupuestoModal';
 
@@ -44,12 +46,21 @@ export const MisPresupuestos: React.FC = () => {
   // Modal para ver/editar en formato contrato
   const [selectedForModal, setSelectedForModal] = useState<SavedPresupuesto | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
+  const [savedTotalCount, setSavedTotalCount] = useState<number>(() => getLocalPresupuestosCount().userCount);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const data = await getPresupuestos(currentUser?.uid);
+      const [data, countSummary] = await Promise.all([
+        getPresupuestos(currentUser?.uid),
+        getPresupuestosCount(currentUser?.uid)
+      ]);
       setPresupuestos(data);
+      const fromProfile = Math.max(
+        currentUser?.presupuestosRealizados || 0,
+        currentUser?.profesionalInfo?.presupuestosRealizados || 0
+      );
+      setSavedTotalCount(Math.max(data.length, countSummary.userCount, fromProfile));
     } catch (err) {
       console.error('Error cargando presupuestos:', err);
     } finally {
@@ -66,8 +77,10 @@ export const MisPresupuestos: React.FC = () => {
     };
 
     window.addEventListener('presupuestos_updated', handleUpdate);
+    window.addEventListener('presupuestos_count_updated', handleUpdate);
     return () => {
       window.removeEventListener('presupuestos_updated', handleUpdate);
+      window.removeEventListener('presupuestos_count_updated', handleUpdate);
     };
   }, [currentUser]);
 
@@ -163,11 +176,11 @@ export const MisPresupuestos: React.FC = () => {
           </button>
 
           <Link
-            to="/calculadora-costos"
+            to="/presupuestar"
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0f245c] hover:bg-[#163683] text-white font-bold text-xs sm:text-sm transition-all shadow-md shadow-blue-950/20 active:scale-95"
           >
             <Calculator size={16} className="text-blue-300" />
-            <span>Nuevo Presupuesto</span>
+            <span>Nuevo Presupuesto por Pasos</span>
           </Link>
         </div>
       </div>
@@ -179,8 +192,8 @@ export const MisPresupuestos: React.FC = () => {
             <FileText size={22} />
           </div>
           <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Presupuestos Generados</span>
-            <span className="text-2xl font-black text-slate-900 dark:text-white">{metrics.totalCount}</span>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Presupuestos Realizados</span>
+            <span className="text-2xl font-black text-slate-900 dark:text-white">{Math.max(metrics.totalCount, savedTotalCount)}</span>
           </div>
         </div>
 

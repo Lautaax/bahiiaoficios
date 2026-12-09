@@ -47,6 +47,7 @@ import { PresupuestarPage } from './components/PresupuestarPage';
 import { BolsaEmpleoAyudantes } from './components/BolsaEmpleoAyudantes';
 import { MantenimientoPreventivo } from './components/MantenimientoPreventivo';
 import { ForoConsultasTecnicas } from './components/ForoConsultasTecnicas';
+import { ProfessionalLandingPage } from './components/ProfessionalLandingPage';
 import { NavigationLoadingProvider } from './context/NavigationLoadingContext';
 import { ServiceLandingSkeleton } from './components/ServiceLandingSkeleton';
 
@@ -631,10 +632,11 @@ function Navbar() {
             <div className="flex items-center gap-2">
               <ChatBadge />
               <Link 
-                to="/signup" 
-                className="hidden sm:inline-flex text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 px-2.5 py-1.5 rounded-lg hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition-colors"
+                to="/sumate-profesional" 
+                className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 px-3 py-1.5 rounded-xl transition-colors"
               >
-                Soy Profesional
+                <Wrench size={13} />
+                <span>¿Tenés un oficio? Publicá gratis</span>
               </Link>
               <Link 
                 to="/login" 
@@ -780,6 +782,14 @@ function Navbar() {
                 >
                   <FolderOpen size={15} strokeWidth={1.8} className="text-blue-600 shrink-0" />
                   <span>Mis Presupuestos (Historial)</span>
+                </Link>
+                <Link
+                  to="/sumate-profesional"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-extrabold text-xs text-center shadow-xs"
+                >
+                  <Wrench size={14} />
+                  <span>¿Tenés un oficio? Publicá gratis</span>
                 </Link>
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <Link
@@ -1284,6 +1294,24 @@ function AppContent() {
         <Route path="/foro-consultas" element={
           <Layout>
             <ForoConsultasTecnicas />
+          </Layout>
+        } />
+
+        <Route path="/sumate-profesional" element={
+          <Layout>
+            <ProfessionalLandingPage />
+          </Layout>
+        } />
+
+        <Route path="/ofrece-tu-oficio" element={
+          <Layout>
+            <ProfessionalLandingPage />
+          </Layout>
+        } />
+
+        <Route path="/trabaja-con-nosotros" element={
+          <Layout>
+            <ProfessionalLandingPage />
           </Layout>
         } />
       </Routes>

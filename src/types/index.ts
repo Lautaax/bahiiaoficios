@@ -7,6 +7,27 @@ export interface Category {
 
 export type Role = 'cliente' | 'profesional';
 
+export interface CuadrillaMember {
+  uid: string;
+  slug?: string;
+  nombre: string;
+  rubro: string;
+  zona: string;
+  fotoUrl?: string;
+  rolEnCuadrilla: string; // e.g., "Electricista de confianza", "Plomero / Gasista"
+  isVerified?: boolean;
+  matriculado?: boolean;
+  matriculaVerified?: boolean;
+  ratingAvg?: number;
+  telefono?: string;
+}
+
+export interface GarantiaVecinal {
+  activa: boolean;
+  dias: 30 | 60 | 90;
+  condiciones?: string;
+}
+
 export interface ProfesionalInfo {
   rubro: string; // Deprecated: primary profession for backward compatibility
   rubros?: string[]; // List of all professions
@@ -39,6 +60,11 @@ export interface ProfesionalInfo {
   fotosTrabajosDetalle?: { url: string; descripcion: string }[];
   fotoPortada?: string;
   onboardingCompleted?: boolean;
+  cuadrillaNombre?: string;
+  cuadrillaDescripcion?: string;
+  cuadrilla?: CuadrillaMember[];
+  garantiaVecinal?: GarantiaVecinal;
+  presupuestosRealizados?: number;
 }
 
 export interface User {
@@ -52,6 +78,7 @@ export interface User {
   telefono?: string; // Optional phone number
   nombreNegocio?: string; // Optional business name
   profesionalInfo?: ProfesionalInfo; // Only if rol === 'profesional'
+  presupuestosRealizados?: number;
   createdAt?: any;
   isNewUser?: boolean;
   isAdmin?: boolean;
