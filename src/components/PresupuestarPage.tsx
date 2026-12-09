@@ -32,7 +32,10 @@ import {
   Volume2,
   Check,
   Award,
-  BarChart3
+  BarChart3,
+  Zap,
+  ClipboardList,
+  SlidersHorizontal
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -49,10 +52,29 @@ import {
 } from '../utils/presupuestosStorage';
 import { parseVoiceToItems } from '../utils/voiceBudgetParser';
 import { PresupuestoAuthModal } from './PresupuestoAuthModal';
+import {
+  PresupuestoBasicoForm,
+  BasicBudgetBuildData,
+  buildBasicBudgetPdf,
+  buildBasicWhatsAppText,
+  persistBasicBudgetToHistory
+} from './PresupuestoBasicoForm';
 
 export const PresupuestarPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const { currentUser } = useAuth();
+
+  // Selector de modelo de presupuesto: 'select' (pantalla de elección), 'basico' (exprés) o 'completo' (4 pasos)
+  const [budgetMode, setBudgetMode] = useState<'select' | 'basico' | 'completo'>(() => {
+    const qModelo = searchParams.get('modelo');
+    if (qModelo === 'basico' || qModelo === 'simple') return 'basico';
+    if (qModelo === 'completo' || qModelo === 'detallado') return 'completo';
+    const hasCalculatorParams = Boolean(
+      searchParams.get('manoObra') || searchParams.get('mo') ||
+      searchParams.get('materiales') || searchParams.get('mat')
+    );
+    return hasCalculatorParams ? 'completo' : 'select';
+  });
 
   // Estados de utilidad
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
@@ -62,7 +84,8 @@ export const PresupuestarPage: React.FC = () => {
   const [lastAutoSaveTime, setLastAutoSaveTime] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [pendingAction, setPendingAction] = useState<'pdf' | 'whatsapp' | null>(null);
+  const [pendingAction, setPendingAction] = useState<'pdf' | 'whatsapp' | 'basic-pdf' | 'basic-whatsapp' | null>(null);
+  const [pendingBasicData, setPendingBasicData] = useState<BasicBudgetBuildData | null>(null);
 
   const WIZARD_STEPS = [
     { step: 1 as const, label: 'Datos y Obra', shortLabel: 'Datos', icon: User },
@@ -1130,7 +1153,7 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
     }
 
     setShareFeedback('🎉 ¡Cuenta conectada con éxito! Tus datos se conservaron. Generando presupuesto...');
-    setTimeout(() => {
+    setTimeout(async () => {
       if (pendingAction === 'pdf') {
         const { doc, cleanFileName } = buildPdfDoc();
         doc.save(cleanFileName);
@@ -1138,9 +1161,50 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
         setShareFeedback('✅ Presupuesto oficial generado y descargado exitosamente. Guardado en tu cuenta.');
       } else if (pendingAction === 'whatsapp') {
         executeShareWhatsApp();
+      } else if (pendingAction === 'basic-pdf' && pendingBasicData) {
+        const updatedBasic: BasicBudgetBuildData = {
+          ...pendingBasicData,
+          proNombre: pendingBasicData.proNombre || userData?.nombre || '',
+          proTelefono: pendingBasicData.proTelefono || userData?.telefono || ''
+        };
+        const { doc, cleanFileName } = buildBasicBudgetPdf(updatedBasic);
+        doc.save(cleanFileName);
+        persistBasicBudgetToHistory(updatedBasic);
+        setShareFeedback('✅ Presupuesto simple descargado en PDF y guardado en tu cuenta.');
+      } else if (pendingAction === 'basic-whatsapp' && pendingBasicData) {
+        const updatedBasic: BasicBudgetBuildData = {
+          ...pendingBasicData,
+          proNombre: pendingBasicData.proNombre || userData?.nombre || '',
+          proTelefono: pendingBasicData.proTelefono || userData?.telefono || ''
+        };
+        const { doc, cleanFileName } = buildBasicBudgetPdf(updatedBasic);
+        persistBasicBudgetToHistory(updatedBasic);
+        try {
+          doc.save(cleanFileName);
+        } catch {}
+        const text = buildBasicWhatsAppText(updatedBasic, cleanFileName);
+        const cleanPhone = (updatedBasic.clienteTelefono || '').replace(/\D/g, '');
+        const waUrl = cleanPhone
+          ? `https://wa.me/549${cleanPhone}?text=${encodeURIComponent(text)}`
+          : `https://wa.me/?text=${encodeURIComponent(text)}`;
+        window.open(waUrl, '_blank');
+        setShareFeedback('✅ Presupuesto simple descargado y listo para enviar por WhatsApp.');
       }
       setPendingAction(null);
+      setPendingBasicData(null);
     }, 400);
+  };
+
+  const handleRequestBasicAuth = (action: 'basic-pdf' | 'basic-whatsapp', data: BasicBudgetBuildData) => {
+    saveCurrentDraftSnapshot();
+    setPendingBasicData(data);
+    setPendingAction(action);
+    setShowAuthModal(true);
+  };
+
+  const handleSelectMode = (mode: 'select' | 'basico' | 'completo') => {
+    setBudgetMode(mode);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -1197,10 +1261,22 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wider">
-                  Paso a Paso
-                </span>
-                <span className="text-xs text-slate-400 font-mono">Paso {currentStep} de 4</span>
+                {budgetMode === 'select' ? (
+                  <span className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-[#0f245c] dark:text-blue-300 text-[10px] font-black uppercase tracking-wider">
+                    Elegí tu formato
+                  </span>
+                ) : budgetMode === 'basico' ? (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase tracking-wider">
+                    Modelo Básico • Exprés
+                  </span>
+                ) : (
+                  <>
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 text-[10px] font-black uppercase tracking-wider">
+                      Modelo Completo • Paso a Paso
+                    </span>
+                    <span className="text-xs text-slate-400 font-mono">Paso {currentStep} de 4</span>
+                  </>
+                )}
               </div>
               <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-0.5">
                 Presupuestador Online
@@ -1232,7 +1308,49 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
           </div>
         </div>
 
-        {/* Stepper interactivo de 4 pasos */}
+        {/* Selector rápido de modelo activo (visible cuando ya elegiste uno) */}
+        {budgetMode !== 'select' && (
+          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="inline-flex items-center p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => handleSelectMode('basico')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  budgetMode === 'basico'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Zap size={13} />
+                <span>Modelo Básico</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectMode('completo')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  budgetMode === 'completo'
+                    ? 'bg-[#0f245c] text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ClipboardList size={13} />
+                <span>Modelo Completo</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleSelectMode('select')}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-[#0f245c] dark:text-slate-400 dark:hover:text-blue-300 transition-colors cursor-pointer"
+            >
+              <SlidersHorizontal size={13} />
+              <span>Comparar modelos</span>
+            </button>
+          </div>
+        )}
+
+        {/* Stepper interactivo de 4 pasos (solo en Modelo Completo) */}
+        {budgetMode === 'completo' && (
         <div className="mt-5 pt-5 border-t border-slate-100 dark:border-slate-800">
           <div className="grid grid-cols-4 gap-2 sm:gap-3">
             {WIZARD_STEPS.map((item) => {
@@ -1288,9 +1406,179 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
             />
           </div>
         </div>
+        )}
       </div>
 
-      {/* FORMULARIO PRINCIPAL DE PRESUPUESTO */}
+      {/* PANTALLA 0: SELECTOR DE MODELO DE PRESUPUESTO */}
+      {budgetMode === 'select' && (
+        <div className="max-w-4xl mx-auto space-y-5 animate-in fade-in duration-300">
+          <div className="text-center px-2">
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+              ¿Qué modelo de presupuesto querés hacer?
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-xl mx-auto">
+              Elegí el formato que mejor se adapte al trabajo. Podés cambiar de modelo en cualquier momento sin perder tus datos.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* OPCIÓN 1: MODELO BÁSICO (MUCHO MÁS SIMPLE) */}
+            <div
+              onClick={() => handleSelectMode('basico')}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleSelectMode('basico'); }}
+              className="group relative bg-white dark:bg-slate-900 rounded-3xl border-2 border-emerald-200 dark:border-emerald-900/70 hover:border-emerald-500 dark:hover:border-emerald-500 p-6 shadow-md hover:shadow-xl transition-all flex flex-col justify-between cursor-pointer"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-3 mb-4">
+                  <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-md shadow-emerald-600/20 p-3">
+                    <Zap size={26} />
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 text-[11px] font-black uppercase tracking-wider">
+                    Mucho más simple • 30 seg
+                  </span>
+                </div>
+
+                <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Modelo Básico
+                </h3>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                  Ideal para reparaciones rápidas, visitas o pasar un precio claro por WhatsApp sin vueltas.
+                </p>
+
+                <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-500 shrink-0 mt-0.5" />
+                    <span><strong>Solo lo esencial:</strong> ponés el trabajo, el precio y el cliente en 1 sola pantalla.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-500 shrink-0 mt-0.5" />
+                    <span><strong>Opcionales en 1 toque:</strong> podés sumar ítems, seña o separar materiales solo si querés.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 size={16} className="text-emerald-500 shrink-0 mt-0.5" />
+                    <span><strong>PDF simple y limpio</strong> de 1 hoja + envío directo a WhatsApp con vista previa en vivo.</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSelectMode('basico');
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-emerald-600 group-hover:bg-emerald-700 text-white font-black text-sm shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+                >
+                  <span>Usar Modelo Básico</span>
+                  <ArrowRight size={16} className="group-hover:translate-x-0.5 transition-transform" />
+                </button>
+              </div>
+            </div>
+
+            {/* OPCIÓN 2: MODELO COMPLETO (COMO EL ACTUAL) */}
+            <div
+              onClick={() => handleSelectMode('completo')}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleSelectMode('completo'); }}
+              className="group relative bg-white dark:bg-slate-900 rounded-3xl border-2 border-slate-200 dark:border-slate-800 hover:border-indigo-500 dark:hover:border-indigo-500 p-6 shadow-md hover:shadow-xl transition-all flex flex-col justify-between cursor-pointer"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-3 mb-4">
+                  <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-[#0f245c] to-indigo-700 text-white flex items-center justify-center shadow-md shadow-indigo-900/20 p-3">
+                    <ClipboardList size={26} />
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 text-[11px] font-black uppercase tracking-wider">
+                    Detallado • 4 pasos
+                  </span>
+                </div>
+
+                <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
+                  Modelo Completo
+                </h3>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                  El presupuestador profesional completo paso a paso. Ideal para obras, reformas o presupuestos formales.
+                </p>
+
+                <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 size={16} className="text-indigo-500 shrink-0 mt-0.5" />
+                    <span><strong>4 pasos guiados:</strong> Datos y obra, Mano de obra, Materiales y Resumen económico.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 size={16} className="text-indigo-500 shrink-0 mt-0.5" />
+                    <span><strong>Dictado por voz con IA:</strong> dictás tareas o materiales y se cargan con precios solos.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 size={16} className="text-indigo-500 shrink-0 mt-0.5" />
+                    <span><strong>PDF oficial completo</strong> con tablas por unidad, plazos, cláusulas y espacio para firmas.</span>
+                  </li>
+                </ul>
+
+                {draftRestored && (
+                  <div className="mt-4 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center gap-2">
+                    <Save size={14} className="text-amber-600 shrink-0" />
+                    <span>Tenés un borrador guardado listo para retomar</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSelectMode('completo');
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#0f245c] to-indigo-700 group-hover:from-blue-900 group-hover:to-indigo-600 text-white font-black text-sm shadow-md shadow-indigo-900/20 transition-all cursor-pointer"
+                >
+                  <span>Usar Modelo Completo</span>
+                  <ArrowRight size={16} className="group-hover:translate-x-0.5 transition-transform" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODO 1: PRESUPUESTO BÁSICO (SÚPER SIMPLE) */}
+      {budgetMode === 'basico' && (
+        <PresupuestoBasicoForm
+          currentUser={currentUser}
+          proNombre={proNombre}
+          setProNombre={setProNombre}
+          proTelefono={proTelefono}
+          setProTelefono={setProTelefono}
+          proRubro={proRubro}
+          setProRubro={setProRubro}
+          clienteNombre={clienteNombre}
+          setClienteNombre={setClienteNombre}
+          clienteTelefono={clienteTelefono}
+          setClienteTelefono={setClienteTelefono}
+          tituloTrabajo={tituloTrabajo}
+          setTituloTrabajo={setTituloTrabajo}
+          descripcionTrabajo={descripcionTrabajo}
+          setDescripcionTrabajo={setDescripcionTrabajo}
+          montoTotal={montoTotal}
+          setMontoTotal={setMontoTotal}
+          montoManoObra={montoManoObra}
+          setMontoManoObra={setMontoManoObra}
+          montoMateriales={montoMateriales}
+          setMontoMateriales={setMontoMateriales}
+          montoSena={montoSena}
+          setMontoSena={setMontoSena}
+          formaPago={formaPago}
+          setFormaPago={setFormaPago}
+          onRequestAuth={handleRequestBasicAuth}
+          onSwitchToCompleto={() => handleSelectMode('completo')}
+        />
+      )}
+
+      {/* MODO 2: FORMULARIO PRINCIPAL DE PRESUPUESTO COMPLETO (4 PASOS) */}
+      {budgetMode === 'completo' && (
       <div className="max-w-4xl mx-auto bg-white dark:bg-slate-900 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
         
         {/* Barra de Notificación de Borrador Auto-Guardado */}
@@ -2096,6 +2384,7 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
         </div>
 
       </div>
+      )}
 
       {/* Modal de Registro / Login en caso de no estar autenticado */}
       <PresupuestoAuthModal
@@ -2103,14 +2392,15 @@ ${descripcionTrabajo.trim() || 'Mano de obra y materiales acordados'}
         onClose={() => {
           setShowAuthModal(false);
           setPendingAction(null);
+          setPendingBasicData(null);
         }}
         onSuccess={handleAuthSuccess}
         pendingBudgetSummary={{
-          titulo: tituloTrabajo || `${proRubro} - ${clienteNombre || 'Presupuesto'}`,
-          cliente: clienteNombre,
-          total: numTotal,
-          tareasCount: validTareas.length,
-          materialesCount: validMateriales.length
+          titulo: pendingBasicData?.tituloTrabajo || tituloTrabajo || `${proRubro} - ${clienteNombre || 'Presupuesto'}`,
+          cliente: pendingBasicData?.clienteNombre || clienteNombre,
+          total: pendingBasicData ? pendingBasicData.montoTotal : numTotal,
+          tareasCount: pendingBasicData ? (pendingBasicData.useItemsBreakdown ? pendingBasicData.items.length : 1) : validTareas.length,
+          materialesCount: pendingBasicData ? 0 : validMateriales.length
         }}
       />
     </div>
